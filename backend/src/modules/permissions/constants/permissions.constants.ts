@@ -31,4 +31,16 @@ export const PERMISSIONS = {
   ENDPOINT_SCAN: 'endpoint:scan',
   ENDPOINT_ISOLATE: 'endpoint:isolate',
   ENDPOINT_RESTORE: 'endpoint:restore',
+
+  ROLES_CREATE: 'roles:create',
+  ROLES_READ: 'roles:read',
+  ROLES_UPDATE: 'roles:update',
+  ROLES_DELETE: 'roles:delete',
+
+  PERMISSIONS_CREATE: 'permissions:create',
+  PERMISSIONS_READ: 'permissions:read',
+  PERMISSIONS_UPDATE: 'permissions:update',
+  PERMISSIONS_DELETE: 'permissions:delete',
 } as const;
+
+export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];

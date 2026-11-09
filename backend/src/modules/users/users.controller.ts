@@ -11,6 +11,7 @@ import {
 
 import {
   ApiBearerAuth,
+  ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
 
@@ -22,6 +23,7 @@ import { UpdateUserDto } from './dto/update-user.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { Permissions } from '../../common/decorators/permissions.decorator';
+import { PERMISSIONS } from '../permissions/constants/permissions.constants';
 
 @ApiTags('Users')
 @ApiBearerAuth()
@@ -32,25 +34,37 @@ export class UsersController {
     private readonly usersService: UsersService,
   ) {}
 
-  @Permissions('users.create')
+  @Permissions(PERMISSIONS.USERS_CREATE)
+  @ApiOperation({
+    summary: 'Create a new user',
+  })
   @Post()
   create(@Body() dto: CreateUserDto) {
     return this.usersService.create(dto);
   }
 
-  @Permissions('users.read')
+  @Permissions(PERMISSIONS.USERS_READ)
+  @ApiOperation({
+    summary: 'Get all active users',
+  })
   @Get()
   findAll() {
     return this.usersService.findAll();
   }
 
-  @Permissions('users.read')
+  @Permissions(PERMISSIONS.USERS_READ)
+  @ApiOperation({
+    summary: 'Get user by ID',
+  })
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.usersService.findOne(id);
   }
 
-  @Permissions('users.update')
+  @Permissions(PERMISSIONS.USERS_UPDATE)
+  @ApiOperation({
+    summary: 'Update user profile or password',
+  })
   @Patch(':id')
   update(
     @Param('id') id: string,
@@ -59,7 +73,10 @@ export class UsersController {
     return this.usersService.update(id, dto);
   }
 
-  @Permissions('users.delete')
+  @Permissions(PERMISSIONS.USERS_DELETE)
+  @ApiOperation({
+    summary: 'Soft-delete user',
+  })
   @Delete(':id')
   remove(@Param('id') id: string) {
     return this.usersService.remove(id);

@@ -18,8 +18,8 @@ import {
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { Permissions } from '../../common/decorators/permissions.decorator';
-
 import { AgentJwtGuard } from '../../common/guards/agent-jwt.guard';
+import { PERMISSIONS } from '../permissions/constants/permissions.constants';
 
 import { EndpointsService } from './endpoints.service';
 
@@ -75,7 +75,7 @@ export class EndpointsController {
 
   @Get('dashboard/summary')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('devices:read')
+  @Permissions(PERMISSIONS.DEVICES_READ)
   @ApiOperation({
     summary: 'Dashboard Summary',
   })
@@ -85,7 +85,7 @@ export class EndpointsController {
 
   @Get()
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('devices:read')
+  @Permissions(PERMISSIONS.DEVICES_READ)
   @ApiOperation({
     summary: 'Get all endpoints',
   })
@@ -95,7 +95,7 @@ export class EndpointsController {
 
   @Get(':id')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('devices:read')
+  @Permissions(PERMISSIONS.DEVICES_READ)
   @ApiOperation({
     summary: 'Get endpoint by ID',
   })
@@ -108,7 +108,7 @@ export class EndpointsController {
 
   @Patch(':id')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('devices:update')
+  @Permissions(PERMISSIONS.DEVICES_UPDATE)
   @ApiOperation({
     summary: 'Update endpoint',
   })
@@ -123,7 +123,7 @@ export class EndpointsController {
 
   @Delete(':id')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('devices:delete')
+  @Permissions(PERMISSIONS.DEVICES_DELETE)
   @ApiOperation({
     summary: 'Delete endpoint',
   })
@@ -136,7 +136,7 @@ export class EndpointsController {
 
   @Post(':id/isolate')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('endpoint:isolate')
+  @Permissions(PERMISSIONS.ENDPOINT_ISOLATE)
   @ApiOperation({
     summary: 'Isolate endpoint',
   })
@@ -149,7 +149,7 @@ export class EndpointsController {
 
   @Post(':id/restore')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('endpoint:restore')
+  @Permissions(PERMISSIONS.ENDPOINT_RESTORE)
   @ApiOperation({
     summary: 'Restore endpoint',
   })

@@ -5,17 +5,28 @@ import {
 } from '@nestjs/common';
 
 import * as bcrypt from 'bcrypt';
+import { Prisma, User } from '@prisma/client';
 
 import { PrismaService } from '../../database/prisma.service';
 
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 
+export type SafeUser = Omit<User, 'passwordHash'>;
+
 @Injectable()
 export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
   ) {}
+
+  public sanitizeUser<T extends { passwordHash?: string }>(
+    user: T,
+  ): Omit<T, 'passwordHash'> {
+    if (!user) return user;
+    const { passwordHash: _, ...safeUser } = user;
+    return safeUser;
+  }
 
   async create(createUserDto: CreateUserDto) {
     const existingUser =
@@ -37,7 +48,7 @@ export class UsersService {
         12,
       );
 
-    return this.prisma.user.create({
+    const user = await this.prisma.user.create({
       data: {
         firstName: createUserDto.firstName,
         lastName: createUserDto.lastName,
@@ -46,10 +57,12 @@ export class UsersService {
         passwordHash,
       },
     });
+
+    return this.sanitizeUser(user);
   }
 
   async findAll() {
-    return this.prisma.user.findMany({
+    const users = await this.prisma.user.findMany({
       where: {
         deletedAt: null,
       },
@@ -57,6 +70,8 @@ export class UsersService {
         createdAt: 'desc',
       },
     });
+
+    return users.map((user) => this.sanitizeUser(user));
   }
 
   async findOne(id: string) {
@@ -73,21 +88,28 @@ export class UsersService {
       );
     }
 
-    return user;
+    return this.sanitizeUser(user);
   }
 
   async findById(id: string) {
-    return this.prisma.user.findUnique({
+    const user = await this.prisma.user.findUnique({
       where: {
         id,
       },
     });
+
+    if (!user || user.deletedAt) {
+      return null;
+    }
+
+    return this.sanitizeUser(user);
   }
 
   async findByEmail(email: string) {
-    return this.prisma.user.findUnique({
+    return this.prisma.user.findFirst({
       where: {
         email,
+        deletedAt: null,
       },
     });
   }
@@ -98,18 +120,27 @@ export class UsersService {
   ) {
     await this.findOne(id);
 
-    return this.prisma.user.update({
+    const { password, ...rest } = dto;
+    const updateData: Prisma.UserUpdateInput = { ...rest };
+
+    if (password) {
+      updateData.passwordHash = await bcrypt.hash(password, 12);
+    }
+
+    const updatedUser = await this.prisma.user.update({
       where: {
         id,
       },
-      data: dto,
+      data: updateData,
     });
+
+    return this.sanitizeUser(updatedUser);
   }
 
   async remove(id: string) {
     await this.findOne(id);
 
-    return this.prisma.user.update({
+    const deletedUser = await this.prisma.user.update({
       where: {
         id,
       },
@@ -117,6 +148,8 @@ export class UsersService {
         deletedAt: new Date(),
       },
     });
+
+    return this.sanitizeUser(deletedUser);
   }
 
   /**

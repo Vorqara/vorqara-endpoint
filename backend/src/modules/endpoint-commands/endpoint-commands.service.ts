@@ -18,12 +18,14 @@ export class EndpointCommandsService {
     endpointId: string,
     command: string,
     payload?: any,
+    createdBy?: string,
   ) {
     return this.prisma.endpointCommand.create({
       data: {
         endpointId,
         command,
         payload,
+        createdBy,
       },
     });
   }

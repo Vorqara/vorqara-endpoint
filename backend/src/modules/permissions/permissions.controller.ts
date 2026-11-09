@@ -18,6 +18,7 @@ import {
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { Permissions } from '../../common/decorators/permissions.decorator';
+import { PERMISSIONS } from './constants/permissions.constants';
 
 import { PermissionsService } from './permissions.service';
 
@@ -34,7 +35,7 @@ export class PermissionsController {
   ) {}
 
   @Post()
-  @Permissions('permissions:create')
+  @Permissions(PERMISSIONS.PERMISSIONS_CREATE)
   @ApiOperation({
     summary: 'Create a permission',
   })
@@ -46,7 +47,7 @@ export class PermissionsController {
   }
 
   @Get()
-  @Permissions('permissions:read')
+  @Permissions(PERMISSIONS.PERMISSIONS_READ)
   @ApiOperation({
     summary: 'Get all permissions',
   })
@@ -55,7 +56,7 @@ export class PermissionsController {
   }
 
   @Get(':id')
-  @Permissions('permissions:read')
+  @Permissions(PERMISSIONS.PERMISSIONS_READ)
   @ApiOperation({
     summary: 'Get permission by ID',
   })
@@ -67,7 +68,7 @@ export class PermissionsController {
   }
 
   @Patch(':id')
-  @Permissions('permissions:update')
+  @Permissions(PERMISSIONS.PERMISSIONS_UPDATE)
   @ApiOperation({
     summary: 'Update permission',
   })
@@ -85,7 +86,7 @@ export class PermissionsController {
   }
 
   @Delete(':id')
-  @Permissions('permissions:delete')
+  @Permissions(PERMISSIONS.PERMISSIONS_DELETE)
   @ApiOperation({
     summary: 'Delete permission',
   })

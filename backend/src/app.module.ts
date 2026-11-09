@@ -10,6 +10,7 @@ import { PermissionsModule } from './modules/permissions/permissions.module';
 import { EndpointsModule } from './modules/endpoints/endpoints.module';
 import { AgentAuthModule } from './modules/agent-auth/agent-auth.module';
 import { EndpointCommandsModule } from './modules/endpoint-commands/endpoint-commands.module';
+import { EndpointHealthModule } from './modules/endpoint-health/endpoint-health.module';
 import { HealthIntelligenceModule } from './modules/health-intelligence/health-intelligence.module';
 
 @Module({
@@ -33,6 +34,8 @@ import { HealthIntelligenceModule } from './modules/health-intelligence/health-i
     AgentAuthModule,
 
     EndpointCommandsModule,
+
+    EndpointHealthModule,
 
     HealthIntelligenceModule,
   ],
