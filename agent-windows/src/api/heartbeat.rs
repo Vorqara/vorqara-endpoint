@@ -1,19 +1,18 @@
 use anyhow::Result;
 
 use crate::api::client::ApiClient;
-use serde_json::json;
+use crate::models::heartbeat::HeartbeatPayload;
 
 pub async fn send_heartbeat(
     api: &ApiClient,
-    jwt: &str,
     endpoint_id: &str,
+    jwt: &str,
+    payload: &HeartbeatPayload,
 ) -> Result<()> {
-    api.post_authorized::<_, serde_json::Value>(
+    api.post_authorized_no_response(
         &format!("/endpoints/{}/heartbeat", endpoint_id),
         jwt,
-        &json!({
-            "status": "ONLINE"
-        }),
+        payload,
     )
     .await?;
 

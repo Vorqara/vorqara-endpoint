@@ -15,49 +15,43 @@ use crate::storage::identity::{
 pub async fn bootstrap(api: &ApiClient) -> Result<AgentIdentity> {
     // Already registered?
     if let Some(identity) = load_identity() {
-        println!("Existing identity loaded.");
-
+        log::info!("Existing identity loaded: {}", identity.endpoint_id);
         return Ok(identity);
     }
 
-    println!("Authenticating...");
+    log::info!("Collecting device inventory for bootstrap...");
+    let endpoint = collect_device_info();
 
-    let registration_key =
-        std::env::var("AGENT_REGISTRATION_KEY")
-            .expect("Missing AGENT_REGISTRATION_KEY");
+    let registration_key = std::env::var("AGENT_REGISTRATION_KEY")
+        .unwrap_or_else(|_| "vorqara-agent-dev".to_string());
 
-    let login =
-        authenticate_agent(
-            api,
-            &registration_key,
-        )
-        .await?;
+    log::info!("Authenticating agent with backend...");
+    let login = authenticate_agent(
+        api,
+        &registration_key,
+        &endpoint.hostname,
+        &endpoint.operating_system,
+        endpoint.agent_version.as_deref().unwrap_or(env!("CARGO_PKG_VERSION")),
+    )
+    .await?;
 
-    println!("Authentication successful.");
+    log::info!("Authentication successful. Registering endpoint...");
 
-    println!("Collecting device inventory...");
-
-    let endpoint =
-        collect_device_info();
-
-    println!("Registering endpoint...");
-
-    let endpoint_id =
-        register_endpoint(
-            api,
-            &login.access_token,
-            &endpoint,
-        )
-        .await?;
+    let endpoint_id = register_endpoint(
+        api,
+        &login.access_token,
+        &endpoint,
+    )
+    .await?;
 
     let identity = AgentIdentity {
-        endpoint_id,
+        endpoint_id: endpoint_id.clone(),
         jwt: login.access_token,
     };
 
     save_identity(&identity)?;
 
-    println!("Agent registration complete.");
+    log::info!("Agent registration complete. Assigned Endpoint ID: {}", endpoint_id);
 
     Ok(identity)
 }

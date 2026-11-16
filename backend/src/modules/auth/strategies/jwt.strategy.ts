@@ -31,6 +31,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   async validate(
     payload: JwtPayload,
   ) {
+    if ((payload as any).type === 'agent' || !payload.sub) {
+      return null;
+    }
+
     return {
       id: payload.sub,
 

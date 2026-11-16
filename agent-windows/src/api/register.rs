@@ -17,9 +17,10 @@ pub async fn register_endpoint(
         )
         .await?;
 
-    let endpoint_id = response["id"]
-        .as_str()
-        .unwrap_or_default()
+    let endpoint_id = response
+        .get("id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| anyhow::anyhow!("Registration response missing 'id' field"))?
         .to_string();
 
     Ok(endpoint_id)

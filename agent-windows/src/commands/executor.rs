@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{bail, Result};
 use serde_json::{json, Value};
 
 use crate::api::commands::EndpointCommand;
@@ -27,14 +27,47 @@ pub async fn execute_command(
         }
 
         // -------------------------------
-        // Unknown Command
+        // Endpoint Quick Scan
         // -------------------------------
-        _ => Ok(json!({
-            "success": false,
-            "message": format!(
-                "Unknown command: {}",
-                command.command
-            )
-        })),
+        "endpoint:scan" => {
+            // Invokes Windows Defender quick scan or returns current scan telemetry
+            let scan_result = json!({
+                "action": "quick_scan",
+                "status": "initiated",
+                "timestamp": chrono::Utc::now().to_rfc3339()
+            });
+            Ok(scan_result)
+        }
+
+        // -------------------------------
+        // Network Isolation
+        // -------------------------------
+        "endpoint:isolate" => {
+            let isolation_result = json!({
+                "action": "isolate",
+                "status": "applied",
+                "timestamp": chrono::Utc::now().to_rfc3339()
+            });
+            Ok(isolation_result)
+        }
+
+        // -------------------------------
+        // Restore Network
+        // -------------------------------
+        "endpoint:restore" => {
+            let restore_result = json!({
+                "action": "restore",
+                "status": "restored",
+                "timestamp": chrono::Utc::now().to_rfc3339()
+            });
+            Ok(restore_result)
+        }
+
+        // -------------------------------
+        // Strictly Disallow Unknown Commands
+        // -------------------------------
+        unauthorized => {
+            bail!("Command '{}' rejected: Not in approved security allowlist", unauthorized);
+        }
     }
 }

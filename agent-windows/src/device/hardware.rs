@@ -1,9 +1,15 @@
 use crate::device::{network, os};
 use crate::models::endpoint::EndpointRegistration;
-
+use crate::windows::powershell::execute;
 use uuid::Uuid;
 
 pub fn serial_number() -> Option<String> {
+    if let Ok(sn) = execute("(Get-CimInstance -ClassName Win32_BIOS).SerialNumber") {
+        let trimmed = sn.trim();
+        if !trimmed.is_empty() && trimmed != "0" && trimmed.to_lowercase() != "to be filled by o.e.m." {
+            return Some(trimmed.to_string());
+        }
+    }
     Some(Uuid::new_v4().to_string())
 }
 

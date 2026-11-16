@@ -15,6 +15,7 @@ use crate::windows::{
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SystemHealth {
     pub cpu_usage: f64,
 
@@ -28,6 +29,7 @@ pub struct SystemHealth {
 
     pub firewall_enabled: bool,
 
+    #[serde(rename = "bitLockerEnabled")]
     pub bitlocker_enabled: bool,
 
     pub secure_boot_enabled: bool,

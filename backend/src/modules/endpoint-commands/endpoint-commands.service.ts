@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { CommandStatus } from '@prisma/client';
 
 import { PrismaService } from '../../database/prisma.service';
@@ -11,7 +11,7 @@ export class EndpointCommandsService {
   ) {}
 
   // ------------------------------------------------
-  // Queue Command
+  // Queue Command (Dashboard)
   // ------------------------------------------------
 
   async queueCommand(
@@ -20,6 +20,14 @@ export class EndpointCommandsService {
     payload?: any,
     createdBy?: string,
   ) {
+    const endpoint = await this.prisma.endpoint.findUnique({
+      where: { id: endpointId },
+    });
+
+    if (!endpoint) {
+      throw new NotFoundException('Endpoint not found.');
+    }
+
     return this.prisma.endpointCommand.create({
       data: {
         endpointId,
@@ -31,12 +39,20 @@ export class EndpointCommandsService {
   }
 
   // ------------------------------------------------
-  // Pending Commands
+  // Pending Commands (Agent)
   // ------------------------------------------------
 
   async getPendingCommands(
     endpointId: string,
   ) {
+    const endpoint = await this.prisma.endpoint.findUnique({
+      where: { id: endpointId },
+    });
+
+    if (!endpoint) {
+      throw new NotFoundException('Endpoint not found.');
+    }
+
     return this.prisma.endpointCommand.findMany({
       where: {
         endpointId,
@@ -49,12 +65,20 @@ export class EndpointCommandsService {
   }
 
   // ------------------------------------------------
-  // Running
+  // Running (Agent)
   // ------------------------------------------------
 
   async markRunning(
     commandId: string,
   ) {
+    const command = await this.prisma.endpointCommand.findUnique({
+      where: { id: commandId },
+    });
+
+    if (!command) {
+      throw new NotFoundException('Command not found.');
+    }
+
     return this.prisma.endpointCommand.update({
       where: {
         id: commandId,
@@ -66,13 +90,21 @@ export class EndpointCommandsService {
   }
 
   // ------------------------------------------------
-  // Save Result
+  // Save Result (Agent)
   // ------------------------------------------------
 
   async saveCommandResult(
     commandId: string,
     result: CommandResultDto,
   ) {
+    const command = await this.prisma.endpointCommand.findUnique({
+      where: { id: commandId },
+    });
+
+    if (!command) {
+      throw new NotFoundException('Command not found.');
+    }
+
     return this.prisma.endpointCommand.update({
       where: {
         id: commandId,
@@ -94,16 +126,22 @@ export class EndpointCommandsService {
   }
 
   // ------------------------------------------------
-  // Single Command
+  // Single Command (Dashboard)
   // ------------------------------------------------
 
   async getCommand(
     commandId: string,
   ) {
-    return this.prisma.endpointCommand.findUnique({
+    const command = await this.prisma.endpointCommand.findUnique({
       where: {
         id: commandId,
       },
     });
+
+    if (!command) {
+      throw new NotFoundException('Command not found.');
+    }
+
+    return command;
   }
 }

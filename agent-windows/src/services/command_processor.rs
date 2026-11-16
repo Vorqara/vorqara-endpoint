@@ -3,7 +3,7 @@ use anyhow::Result;
 use crate::api::{
     client::ApiClient,
     command_results::submit_command_result,
-    commands::get_pending_commands,
+    commands::{get_pending_commands, mark_command_running},
 };
 
 use crate::commands::executor::execute_command;
@@ -24,16 +24,15 @@ pub async fn process_pending_commands(
         return Ok(());
     }
 
-    println!(
-        "Received {} pending command(s).",
-        commands.len()
-    );
+    log::info!("Received {} pending command(s).", commands.len());
 
     for command in commands {
-        println!(
-            "Executing command: {}",
-            command.command
-        );
+        log::info!("Executing command: {}", command.command);
+
+        // Mark command running in backend
+        if let Err(e) = mark_command_running(api, &command.id, jwt).await {
+            log::warn!("Failed to mark command {} running: {}", command.id, e);
+        }
 
         let result = execute_command(&command).await;
 
@@ -43,21 +42,26 @@ pub async fn process_pending_commands(
                     api,
                     jwt,
                     &command.id,
-                    "COMPLETED",
-                    output,
+                    true,
+                    Some(output),
+                    None,
+                    Some(0),
                 )
                 .await?;
+                log::info!("Command {} completed successfully.", command.id);
             }
 
             Err(error) => {
+                let err_msg = error.to_string();
+                log::error!("Command {} execution failed: {}", command.id, err_msg);
                 submit_command_result(
                     api,
                     jwt,
                     &command.id,
-                    "FAILED",
-                    serde_json::json!({
-                        "error": error.to_string(),
-                    }),
+                    false,
+                    None,
+                    Some(err_msg),
+                    Some(1),
                 )
                 .await?;
             }

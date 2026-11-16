@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 
 import { PrismaService } from '../../database/prisma.service';
 
@@ -27,6 +27,14 @@ export class EndpointHealthService {
       pendingRestart: boolean;
     },
   ) {
+    const endpoint = await this.prisma.endpoint.findUnique({
+      where: { id: endpointId },
+    });
+
+    if (!endpoint) {
+      throw new NotFoundException('Endpoint not found.');
+    }
+
     return this.prisma.endpointHealth.upsert({
       where: {
         endpointId,
@@ -79,11 +87,17 @@ export class EndpointHealthService {
   }
 
   async getHealth(endpointId: string) {
-    return this.prisma.endpointHealth.findUnique({
+    const health = await this.prisma.endpointHealth.findUnique({
       where: {
         endpointId,
       },
     });
+
+    if (!health) {
+      throw new NotFoundException('Endpoint health record not found.');
+    }
+
+    return health;
   }
 
   async getAllHealth() {
