@@ -10,6 +10,7 @@ describe('EndpointsService', () => {
       create: jest.Mock;
       findMany: jest.Mock;
       findUnique: jest.Mock;
+      findFirst: jest.Mock;
       update: jest.Mock;
       delete: jest.Mock;
       count: jest.Mock;
@@ -18,6 +19,7 @@ describe('EndpointsService', () => {
 
   const sampleEndpoint = {
     id: 'ep-uuid-1',
+    organizationId: '00000000-0000-0000-0000-000000000001',
     hostname: 'WIN-DESKTOP-1',
     operatingSystem: OperatingSystem.WINDOWS,
     status: EndpointStatus.ONLINE,
@@ -31,6 +33,7 @@ describe('EndpointsService', () => {
         create: jest.fn(),
         findMany: jest.fn(),
         findUnique: jest.fn(),
+        findFirst: jest.fn(),
         update: jest.fn(),
         delete: jest.fn(),
         count: jest.fn(),
@@ -67,6 +70,7 @@ describe('EndpointsService', () => {
   });
 
   it('heartbeat should update status and lastSeenAt', async () => {
+    prisma.endpoint.findFirst.mockResolvedValue(sampleEndpoint);
     prisma.endpoint.findUnique.mockResolvedValue(sampleEndpoint);
     prisma.endpoint.update.mockResolvedValue({
       ...sampleEndpoint,
@@ -82,6 +86,7 @@ describe('EndpointsService', () => {
   });
 
   it('isolate should set status to ISOLATED', async () => {
+    prisma.endpoint.findFirst.mockResolvedValue(sampleEndpoint);
     prisma.endpoint.findUnique.mockResolvedValue(sampleEndpoint);
     prisma.endpoint.update.mockResolvedValue({
       ...sampleEndpoint,

@@ -2,7 +2,9 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
+  Headers,
   Param,
   Patch,
   Post,
@@ -16,8 +18,10 @@ import {
 } from '@nestjs/swagger';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { TenantGuard } from '../../common/guards/tenant.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { Permissions } from '../../common/decorators/permissions.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AgentJwtGuard } from '../../common/guards/agent-jwt.guard';
 import { PERMISSIONS } from '../permissions/constants/permissions.constants';
 
@@ -49,8 +53,10 @@ export class EndpointsController {
   register(
     @Body()
     dto: CreateEndpointDto,
+    @CurrentUser()
+    agent: any,
   ) {
-    return this.endpointsService.register(dto);
+    return this.endpointsService.register(dto, agent?.organizationId);
   }
 
   @Post(':id/heartbeat')
@@ -63,38 +69,50 @@ export class EndpointsController {
     id: string,
     @Body()
     dto: HeartbeatDto,
+    @CurrentUser()
+    agent: any,
   ) {
+    if (agent?.sub && agent.sub !== id) {
+      throw new ForbiddenException(
+        'Agent not authorized to send heartbeat for another endpoint.',
+      );
+    }
+
     return this.endpointsService.heartbeat(id, dto);
   }
 
   /*
    |--------------------------------------------------------------------------
-   | Dashboard APIs
+   | Dashboard APIs (Tenant Protected)
    |--------------------------------------------------------------------------
    */
 
   @Get('dashboard/summary')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
   @Permissions(PERMISSIONS.DEVICES_READ)
   @ApiOperation({
     summary: 'Dashboard Summary',
   })
-  dashboardSummary() {
-    return this.endpointsService.dashboardSummary();
+  dashboardSummary(
+    @Headers('x-organization-id') orgId?: string,
+  ) {
+    return this.endpointsService.dashboardSummary(orgId);
   }
 
   @Get()
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
   @Permissions(PERMISSIONS.DEVICES_READ)
   @ApiOperation({
     summary: 'Get all endpoints',
   })
-  findAll() {
-    return this.endpointsService.findAll();
+  findAll(
+    @Headers('x-organization-id') orgId?: string,
+  ) {
+    return this.endpointsService.findAll(orgId);
   }
 
   @Get(':id')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
   @Permissions(PERMISSIONS.DEVICES_READ)
   @ApiOperation({
     summary: 'Get endpoint by ID',
@@ -102,12 +120,13 @@ export class EndpointsController {
   findOne(
     @Param('id')
     id: string,
+    @Headers('x-organization-id') orgId?: string,
   ) {
-    return this.endpointsService.findOne(id);
+    return this.endpointsService.findOne(id, orgId);
   }
 
   @Patch(':id')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
   @Permissions(PERMISSIONS.DEVICES_UPDATE)
   @ApiOperation({
     summary: 'Update endpoint',
@@ -117,12 +136,13 @@ export class EndpointsController {
     id: string,
     @Body()
     dto: UpdateEndpointDto,
+    @Headers('x-organization-id') orgId?: string,
   ) {
-    return this.endpointsService.update(id, dto);
+    return this.endpointsService.update(id, dto, orgId);
   }
 
   @Delete(':id')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
   @Permissions(PERMISSIONS.DEVICES_DELETE)
   @ApiOperation({
     summary: 'Delete endpoint',
@@ -130,12 +150,13 @@ export class EndpointsController {
   remove(
     @Param('id')
     id: string,
+    @Headers('x-organization-id') orgId?: string,
   ) {
-    return this.endpointsService.remove(id);
+    return this.endpointsService.remove(id, orgId);
   }
 
-  @Post(':id/isolate')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Patch(':id/isolate')
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
   @Permissions(PERMISSIONS.ENDPOINT_ISOLATE)
   @ApiOperation({
     summary: 'Isolate endpoint',
@@ -143,12 +164,13 @@ export class EndpointsController {
   isolate(
     @Param('id')
     id: string,
+    @Headers('x-organization-id') orgId?: string,
   ) {
-    return this.endpointsService.isolate(id);
+    return this.endpointsService.isolate(id, orgId);
   }
 
-  @Post(':id/restore')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Patch(':id/restore')
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
   @Permissions(PERMISSIONS.ENDPOINT_RESTORE)
   @ApiOperation({
     summary: 'Restore endpoint',
@@ -156,7 +178,22 @@ export class EndpointsController {
   restore(
     @Param('id')
     id: string,
+    @Headers('x-organization-id') orgId?: string,
   ) {
-    return this.endpointsService.restore(id);
+    return this.endpointsService.restore(id, orgId);
+  }
+
+  @Post(':id/revoke-credentials')
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.DEVICES_UPDATE)
+  @ApiOperation({
+    summary: 'Revoke endpoint device credentials (Dashboard)',
+  })
+  revokeCredentials(
+    @Param('id')
+    id: string,
+    @Headers('x-organization-id') orgId?: string,
+  ) {
+    return this.endpointsService.revokeCredentials(id, orgId);
   }
 }

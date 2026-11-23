@@ -14,13 +14,15 @@ import { CreateEndpointDto } from './dto/create-endpoint.dto';
 import { UpdateEndpointDto } from './dto/update-endpoint.dto';
 import { HeartbeatDto } from './dto/heartbeat.dto';
 
+const DEFAULT_BETA_ORG_ID = '00000000-0000-0000-0000-000000000001';
+
 @Injectable()
 export class EndpointsService {
   constructor(
     private readonly prisma: PrismaService,
   ) {}
 
-  async register(dto: CreateEndpointDto) {
+  async register(dto: CreateEndpointDto, organizationId?: string) {
     return this.prisma.endpoint.create({
       data: {
         hostname: dto.hostname,
@@ -32,6 +34,7 @@ export class EndpointsService {
         ipAddress: dto.ipAddress,
         macAddress: dto.macAddress,
         username: dto.username,
+        organizationId: organizationId || DEFAULT_BETA_ORG_ID,
         status:
           dto.status ?? EndpointStatus.ONLINE,
         lastSeenAt: new Date(),
@@ -39,21 +42,29 @@ export class EndpointsService {
     });
   }
 
-  async findAll() {
+  async findAll(organizationId?: string) {
+    const where: Prisma.EndpointWhereInput = {};
+    if (organizationId) {
+      where.organizationId = organizationId;
+    }
+
     return this.prisma.endpoint.findMany({
+      where,
       orderBy: {
         createdAt: 'desc',
       },
     });
   }
 
-  async findOne(id: string) {
-    const endpoint =
-      await this.prisma.endpoint.findUnique({
-        where: {
-          id,
-        },
-      });
+  async findOne(id: string, organizationId?: string) {
+    const where: Prisma.EndpointWhereInput = { id };
+    if (organizationId) {
+      where.organizationId = organizationId;
+    }
+
+    const endpoint = await this.prisma.endpoint.findFirst({
+      where,
+    });
 
     if (!endpoint) {
       throw new NotFoundException(
@@ -67,8 +78,9 @@ export class EndpointsService {
   async update(
     id: string,
     dto: UpdateEndpointDto,
+    organizationId?: string,
   ) {
-    await this.findOne(id);
+    await this.findOne(id, organizationId);
 
     return this.prisma.endpoint.update({
       where: {
@@ -78,8 +90,8 @@ export class EndpointsService {
     });
   }
 
-  async remove(id: string) {
-    await this.findOne(id);
+  async remove(id: string, organizationId?: string) {
+    await this.findOne(id, organizationId);
 
     return this.prisma.endpoint.delete({
       where: {
@@ -108,8 +120,8 @@ export class EndpointsService {
     });
   }
 
-  async isolate(id: string) {
-    await this.findOne(id);
+  async isolate(id: string, organizationId?: string) {
+    await this.findOne(id, organizationId);
 
     return this.prisma.endpoint.update({
       where: {
@@ -121,8 +133,8 @@ export class EndpointsService {
     });
   }
 
-  async restore(id: string) {
-    await this.findOne(id);
+  async restore(id: string, organizationId?: string) {
+    await this.findOne(id, organizationId);
 
     return this.prisma.endpoint.update({
       where: {
@@ -134,17 +146,34 @@ export class EndpointsService {
     });
   }
 
+  async revokeCredentials(id: string, organizationId?: string) {
+    await this.findOne(id, organizationId);
+
+    return this.prisma.endpoint.update({
+      where: {
+        id,
+      },
+      data: {
+        credentialRevokedAt: new Date(),
+        status: EndpointStatus.RETIRED,
+      },
+    });
+  }
+
   // ----------------------------------------
   // Dashboard Summary
   // ----------------------------------------
 
-  async dashboardSummary() {
+  async dashboardSummary(organizationId?: string) {
+    const orgFilter = organizationId ? { organizationId } : {};
+
     const totalEndpoints =
-      await this.prisma.endpoint.count();
+      await this.prisma.endpoint.count({ where: orgFilter });
 
     const onlineEndpoints =
       await this.prisma.endpoint.count({
         where: {
+          ...orgFilter,
           status: EndpointStatus.ONLINE,
         },
       });
@@ -152,6 +181,7 @@ export class EndpointsService {
     const offlineEndpoints =
       await this.prisma.endpoint.count({
         where: {
+          ...orgFilter,
           status: EndpointStatus.OFFLINE,
         },
       });
@@ -159,6 +189,7 @@ export class EndpointsService {
     const isolatedEndpoints =
       await this.prisma.endpoint.count({
         where: {
+          ...orgFilter,
           status: EndpointStatus.ISOLATED,
         },
       });
@@ -166,6 +197,7 @@ export class EndpointsService {
     const quarantinedEndpoints =
       await this.prisma.endpoint.count({
         where: {
+          ...orgFilter,
           status: EndpointStatus.QUARANTINED,
         },
       });
@@ -173,6 +205,7 @@ export class EndpointsService {
     const retiredEndpoints =
       await this.prisma.endpoint.count({
         where: {
+          ...orgFilter,
           status: EndpointStatus.RETIRED,
         },
       });

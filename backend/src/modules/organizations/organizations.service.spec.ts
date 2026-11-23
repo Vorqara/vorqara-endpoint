@@ -12,6 +12,12 @@ describe('OrganizationsService', () => {
       findMany: jest.Mock;
       create: jest.Mock;
     };
+    role: {
+      findFirst: jest.Mock;
+    };
+    organizationMember: {
+      create: jest.Mock;
+    };
   };
 
   beforeEach(async () => {
@@ -20,6 +26,12 @@ describe('OrganizationsService', () => {
         findUnique: jest.fn(),
         findFirst: jest.fn(),
         findMany: jest.fn(),
+        create: jest.fn(),
+      },
+      role: {
+        findFirst: jest.fn(),
+      },
+      organizationMember: {
         create: jest.fn(),
       },
     };
@@ -61,6 +73,41 @@ describe('OrganizationsService', () => {
     expect(prisma.organization.create).toHaveBeenCalled();
   });
 
+  it('create with userId should automatically assign user as owner with ORG_ADMIN', async () => {
+    prisma.organization.findUnique.mockResolvedValue(null);
+    prisma.organization.findFirst.mockResolvedValue(null);
+    prisma.organization.create.mockResolvedValue({
+      id: 'org-1',
+      name: 'Acme Corp',
+      slug: 'acme-corp',
+    });
+    prisma.role.findFirst.mockResolvedValue({
+      id: 'role-org-admin',
+      name: 'ORG_ADMIN',
+    });
+    prisma.organizationMember.create.mockResolvedValue({
+      id: 'mem-1',
+      organizationId: 'org-1',
+      userId: 'user-123',
+      roleId: 'role-org-admin',
+      isOwner: true,
+    });
+
+    const result = await service.create(
+      { name: 'Acme Corp', slug: 'acme-corp' },
+      'user-123',
+    );
+
+    expect(result.id).toBe('org-1');
+    expect(prisma.organizationMember.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        organizationId: 'org-1',
+        userId: 'user-123',
+        isOwner: true,
+      }),
+    });
+  });
+
   it('create should throw ConflictException if slug already exists', async () => {
     prisma.organization.findUnique.mockResolvedValue({ id: 'existing-org' });
 
@@ -72,16 +119,23 @@ describe('OrganizationsService', () => {
     ).rejects.toThrow(ConflictException);
   });
 
-  it('findAll should return active organizations', async () => {
+  it('findAll should return active organizations scoped to user membership', async () => {
     prisma.organization.findMany.mockResolvedValue([
       { id: 'org-1', name: 'Acme Corp' },
     ]);
 
-    const result = await service.findAll();
+    const result = await service.findAll({ id: 'user-123', role: 'USER' });
     expect(result).toHaveLength(1);
     expect(prisma.organization.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { deletedAt: null },
+        where: expect.objectContaining({
+          deletedAt: null,
+          members: {
+            some: {
+              userId: 'user-123',
+            },
+          },
+        }),
       }),
     );
   });

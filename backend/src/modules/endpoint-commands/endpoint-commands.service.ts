@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { CommandStatus } from '@prisma/client';
 
 import { PrismaService } from '../../database/prisma.service';
@@ -11,7 +11,7 @@ export class EndpointCommandsService {
   ) {}
 
   // ------------------------------------------------
-  // Queue Command (Dashboard)
+  // Queue Command (Dashboard - Tenant Protected)
   // ------------------------------------------------
 
   async queueCommand(
@@ -19,9 +19,15 @@ export class EndpointCommandsService {
     command: string,
     payload?: any,
     createdBy?: string,
+    organizationId?: string,
   ) {
-    const endpoint = await this.prisma.endpoint.findUnique({
-      where: { id: endpointId },
+    const where: any = { id: endpointId };
+    if (organizationId) {
+      where.organizationId = organizationId;
+    }
+
+    const endpoint = await this.prisma.endpoint.findFirst({
+      where,
     });
 
     if (!endpoint) {
@@ -70,6 +76,7 @@ export class EndpointCommandsService {
 
   async markRunning(
     commandId: string,
+    agentEndpointId?: string,
   ) {
     const command = await this.prisma.endpointCommand.findUnique({
       where: { id: commandId },
@@ -77,6 +84,10 @@ export class EndpointCommandsService {
 
     if (!command) {
       throw new NotFoundException('Command not found.');
+    }
+
+    if (agentEndpointId && command.endpointId !== agentEndpointId) {
+      throw new ForbiddenException('Agent not authorized to update this command.');
     }
 
     return this.prisma.endpointCommand.update({
@@ -96,6 +107,7 @@ export class EndpointCommandsService {
   async saveCommandResult(
     commandId: string,
     result: CommandResultDto,
+    agentEndpointId?: string,
   ) {
     const command = await this.prisma.endpointCommand.findUnique({
       where: { id: commandId },
@@ -105,40 +117,46 @@ export class EndpointCommandsService {
       throw new NotFoundException('Command not found.');
     }
 
+    if (agentEndpointId && command.endpointId !== agentEndpointId) {
+      throw new ForbiddenException('Agent not authorized to submit result for this command.');
+    }
+
     return this.prisma.endpointCommand.update({
       where: {
         id: commandId,
       },
       data: {
-        status: result.success
-          ? CommandStatus.COMPLETED
-          : CommandStatus.FAILED,
-
+        status: result.success ? CommandStatus.COMPLETED : CommandStatus.FAILED,
         output: result.output,
-
         error: result.error,
-
         exitCode: result.exitCode,
-
         executedAt: new Date(),
       },
     });
   }
 
   // ------------------------------------------------
-  // Single Command (Dashboard)
+  // Single Command (Dashboard - Tenant Protected)
   // ------------------------------------------------
 
   async getCommand(
     commandId: string,
+    organizationId?: string,
   ) {
     const command = await this.prisma.endpointCommand.findUnique({
       where: {
         id: commandId,
       },
+      include: {
+        endpoint: true,
+      },
     });
 
     if (!command) {
+      throw new NotFoundException('Command not found.');
+    }
+
+    if (organizationId && command.endpoint.organizationId !== organizationId) {
       throw new NotFoundException('Command not found.');
     }
 

@@ -54,12 +54,13 @@ model Organization {
   subscriptionPlan String             @default("FREE")
   status           OrganizationStatus @default(TRIAL)
 
-  members   OrganizationMember[]
-  endpoints Endpoint[]
+  members          OrganizationMember[]
+  endpoints        Endpoint[]
+  enrollmentTokens EnrollmentToken[]
 
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  deletedAt DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  deletedAt        DateTime?
 
   @@index([slug])
   @@index([status])
@@ -173,11 +174,11 @@ model Endpoint {
 
   agentVersion String?
 
-  serialNumber String? @unique
+  serialNumber String?
 
   ipAddress String?
 
-  macAddress String? @unique
+  macAddress String?
 
   username String?
 
@@ -187,9 +188,15 @@ model Endpoint {
 
   registeredAt DateTime @default(now())
 
-  organizationId String?
+  organizationId String
 
-  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  deviceSecretHash String?
+
+  credentialIssuedAt DateTime @default(now())
+
+  credentialRevokedAt DateTime?
 
   commands EndpointCommand[]
 
@@ -203,6 +210,10 @@ model Endpoint {
   @@index([status])
   @@index([lastSeenAt])
   @@index([organizationId])
+  @@index([organizationId, status])
+  @@index([organizationId, hostname])
+  @@index([serialNumber])
+  @@index([macAddress])
 }
 
 model EndpointCommand {
@@ -280,4 +291,36 @@ model EndpointHealth {
   @@index([healthScore])
   @@index([securityScore])
   @@index([riskScore])
+}
+
+model EnrollmentToken {
+  id String @id @default(uuid())
+
+  organizationId String
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name String
+
+  tokenHash String @unique
+
+  maxUses Int @default(1)
+
+  usedCount Int @default(0)
+
+  isActive Boolean @default(true)
+
+  expiresAt DateTime
+
+  revokedAt DateTime?
+
+  createdBy String?
+
+  createdAt DateTime @default(now())
+
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId])
+  @@index([tokenHash])
+  @@index([isActive, expiresAt])
 }

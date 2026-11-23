@@ -1,7 +1,9 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
+  Headers,
   Param,
   Patch,
   Post,
@@ -15,6 +17,7 @@ import {
 } from '@nestjs/swagger';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { TenantGuard } from '../../common/guards/tenant.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { Permissions } from '../../common/decorators/permissions.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -34,11 +37,11 @@ export class EndpointCommandsController {
   ) {}
 
   // ------------------------------------------------
-  // Dashboard queues command
+  // Dashboard queues command (Tenant Protected)
   // ------------------------------------------------
 
   @Post(':endpointId')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
   @Permissions(PERMISSIONS.DEVICES_UPDATE)
   @ApiOperation({
     summary: 'Queue a validated command for an endpoint (Authorized Dashboard)',
@@ -47,7 +50,17 @@ export class EndpointCommandsController {
     @Param('endpointId') endpointId: string,
     @Body() dto: QueueCommandDto,
     @CurrentUser() user: any,
+    @Headers('x-organization-id') orgId?: string,
   ) {
+    if (orgId) {
+      return this.endpointCommandsService.queueCommand(
+        endpointId,
+        dto.command,
+        dto.payload,
+        user?.id,
+        orgId,
+      );
+    }
     return this.endpointCommandsService.queueCommand(
       endpointId,
       dto.command,
@@ -68,7 +81,14 @@ export class EndpointCommandsController {
   async pending(
     @Param('endpointId')
     endpointId: string,
+    @CurrentUser() agent: any,
   ) {
+    if (agent?.sub && agent.sub !== endpointId) {
+      throw new ForbiddenException(
+        'Agent not authorized to fetch commands for another endpoint.',
+      );
+    }
+
     return this.endpointCommandsService.getPendingCommands(
       endpointId,
     );
@@ -86,9 +106,11 @@ export class EndpointCommandsController {
   async running(
     @Param('commandId')
     commandId: string,
+    @CurrentUser() agent: any,
   ) {
     return this.endpointCommandsService.markRunning(
       commandId,
+      agent?.sub,
     );
   }
 
@@ -104,32 +126,31 @@ export class EndpointCommandsController {
   async result(
     @Param('commandId')
     commandId: string,
-
     @Body()
-    body: CommandResultDto,
+    dto: CommandResultDto,
+    @CurrentUser() agent: any,
   ) {
     return this.endpointCommandsService.saveCommandResult(
       commandId,
-      body,
+      dto,
+      agent?.sub,
     );
   }
 
   // ------------------------------------------------
-  // Dashboard gets command details
+  // Dashboard fetches single command
   // ------------------------------------------------
 
   @Get('command/:commandId')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
   @Permissions(PERMISSIONS.DEVICES_READ)
   @ApiOperation({
-    summary: 'Get command execution details (Authorized Dashboard)',
+    summary: 'Get details of a specific command (Dashboard)',
   })
   async command(
-    @Param('commandId')
-    commandId: string,
+    @Param('commandId') commandId: string,
+    @Headers('x-organization-id') orgId?: string,
   ) {
-    return this.endpointCommandsService.getCommand(
-      commandId,
-    );
+    return this.endpointCommandsService.getCommand(commandId, orgId);
   }
 }

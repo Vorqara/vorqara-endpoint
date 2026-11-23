@@ -86,7 +86,17 @@ export class EndpointHealthService {
     });
   }
 
-  async getHealth(endpointId: string) {
+  async getHealth(endpointId: string, organizationId?: string) {
+    if (organizationId) {
+      const endpoint = await this.prisma.endpoint.findFirst({
+        where: { id: endpointId, organizationId },
+      });
+
+      if (!endpoint) {
+        throw new NotFoundException('Endpoint health record not found.');
+      }
+    }
+
     const health = await this.prisma.endpointHealth.findUnique({
       where: {
         endpointId,
@@ -100,13 +110,16 @@ export class EndpointHealthService {
     return health;
   }
 
-  async getAllHealth() {
+  async getAllHealth(organizationId?: string) {
+    const where: any = {};
+    if (organizationId) {
+      where.endpoint = { organizationId };
+    }
+
     return this.prisma.endpointHealth.findMany({
-      include: {
-        endpoint: true,
-      },
+      where,
       orderBy: {
-        updatedAt: 'desc',
+        lastCollected: 'desc',
       },
     });
   }

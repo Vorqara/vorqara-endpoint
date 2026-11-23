@@ -12,6 +12,7 @@ import { AgentAuthModule } from './modules/agent-auth/agent-auth.module';
 import { EndpointCommandsModule } from './modules/endpoint-commands/endpoint-commands.module';
 import { EndpointHealthModule } from './modules/endpoint-health/endpoint-health.module';
 import { HealthIntelligenceModule } from './modules/health-intelligence/health-intelligence.module';
+import { EnrollmentTokensModule } from './modules/enrollment-tokens/enrollment-tokens.module';
 
 @Module({
   imports: [
@@ -38,6 +39,8 @@ import { HealthIntelligenceModule } from './modules/health-intelligence/health-i
     EndpointHealthModule,
 
     HealthIntelligenceModule,
+
+    EnrollmentTokensModule,
   ],
 
   controllers: [],

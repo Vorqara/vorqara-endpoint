@@ -43,6 +43,29 @@ describe('Phase 1B: Windows Agent Integration & End-to-End API Lifecycle (e2e)',
       findUnique: jest.fn().mockImplementation(({ where }) => {
         return Promise.resolve(mockEndpoints.get(where.id) || null);
       }),
+      findFirst: jest.fn().mockImplementation(({ where }) => {
+        if (!where) return Promise.resolve(null);
+        if (where.id) {
+          const record = mockEndpoints.get(where.id);
+          if (!record) return Promise.resolve(null);
+          if (where.organizationId && record.organizationId && record.organizationId !== where.organizationId) {
+            return Promise.resolve(null);
+          }
+          return Promise.resolve(record);
+        }
+        for (const record of mockEndpoints.values()) {
+          if (where.organizationId && record.organizationId !== where.organizationId) continue;
+          return Promise.resolve(record);
+        }
+        return Promise.resolve(null);
+      }),
+      findMany: jest.fn().mockImplementation(({ where }) => {
+        let list = Array.from(mockEndpoints.values());
+        if (where?.organizationId) {
+          list = list.filter((ep) => ep.organizationId === where.organizationId);
+        }
+        return Promise.resolve(list);
+      }),
       update: jest.fn().mockImplementation(({ where, data }) => {
         const existing = mockEndpoints.get(where.id);
         if (!existing) return Promise.resolve(null);

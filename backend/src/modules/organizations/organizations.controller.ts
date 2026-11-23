@@ -18,6 +18,7 @@ import { CreateOrganizationDto } from './dto/create-organization.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { Permissions } from '../../common/decorators/permissions.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { PERMISSIONS } from '../permissions/constants/permissions.constants';
 
 @ApiTags('Organizations')
@@ -34,8 +35,11 @@ export class OrganizationsController {
     summary: 'Create a new organization',
   })
   @Post()
-  create(@Body() createOrganizationDto: CreateOrganizationDto) {
-    return this.organizationsService.create(createOrganizationDto);
+  create(
+    @Body() createOrganizationDto: CreateOrganizationDto,
+    @CurrentUser() user: any,
+  ) {
+    return this.organizationsService.create(createOrganizationDto, user?.id);
   }
 
   @Permissions(PERMISSIONS.ORGANIZATIONS_READ)
@@ -43,7 +47,7 @@ export class OrganizationsController {
     summary: 'List all active organizations',
   })
   @Get()
-  findAll() {
-    return this.organizationsService.findAll();
+  findAll(@CurrentUser() user: any) {
+    return this.organizationsService.findAll(user);
   }
 }
