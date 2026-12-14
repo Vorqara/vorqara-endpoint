@@ -1,5 +1,5 @@
-import { api } from "@/lib/api";
-import { setAccessToken } from "./auth";
+import { api, User } from "@/lib/api";
+import { setAccessToken, clearAccessToken, clearActiveOrganizationId } from "./auth";
 
 export interface LoginCredentials {
   email: string;
@@ -8,6 +8,7 @@ export interface LoginCredentials {
 
 export interface LoginResponse {
   accessToken: string;
+  user?: User;
   tokenType?: string;
   expiresIn?: string | number;
 }
@@ -28,7 +29,6 @@ export async function login(
 }
 
 export function logout(): void {
-  if (typeof window !== "undefined") {
-    localStorage.removeItem("vorqara_access_token");
-  }
+  clearAccessToken();
+  clearActiveOrganizationId();
 }

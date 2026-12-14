@@ -3,10 +3,17 @@
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
+import axios from "axios";
+import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import {
+  establishAuthenticatedSession,
+  prepareFreshLoginSession,
+} from "@/lib/auth/session-helpers";
 
 export default function Home() {
   const router = useRouter();
+  const queryClient = useQueryClient();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -21,6 +28,8 @@ export default function Home() {
     setLoading(true);
 
     try {
+      prepareFreshLoginSession(queryClient);
+
       const response = await api.post("/auth/login", {
         email,
         password,
@@ -28,12 +37,12 @@ export default function Home() {
 
       const { accessToken } = response.data;
 
-      localStorage.setItem("vorqara_access_token", accessToken);
+      establishAuthenticatedSession(accessToken, queryClient);
 
       router.push("/dashboard");
-    } catch (err: any) {
+    } catch (err: unknown) {
       const message =
-        err?.response?.data?.message ||
+        (axios.isAxiosError<{ message?: string | string[] }>(err) ? err.response?.data?.message : undefined) ||
         "Unable to sign in. Please check your credentials and try again.";
 
       setError(
