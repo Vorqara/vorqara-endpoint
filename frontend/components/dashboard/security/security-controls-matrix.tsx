@@ -152,12 +152,16 @@ export function SecurityControlsMatrix({
               unavailableCount += 1;
               continue;
             }
+            const raw = item.health[control.key];
+            if (raw === null) {
+              unavailableCount += 1;
+              continue;
+            }
             if (item.freshness === "STALE") {
               staleCount += 1;
               continue;
             }
 
-            const raw = item.health[control.key];
             const compliant = control.invertMeaning ? !raw : raw;
             if (compliant) liveCompliant += 1;
             else liveNonCompliant += 1;

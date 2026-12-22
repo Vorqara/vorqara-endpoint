@@ -354,10 +354,15 @@ async fn persist_and_complete_rotation(
     Ok(access_token)
 }
 
-fn worker_exit_result(result: std::result::Result<Result<()>, JoinError>, worker: &str) -> Result<()> {
+fn worker_exit_result(
+    result: std::result::Result<Result<()>, JoinError>,
+    worker: &str,
+) -> Result<()> {
     match result {
         Ok(Ok(())) => anyhow::bail!("The {worker} worker exited unexpectedly."),
         Ok(Err(error)) => Err(error).with_context(|| format!("The {worker} worker failed")),
-        Err(error) => Err(error).with_context(|| format!("The {worker} worker task panicked or was cancelled")),
+        Err(error) => Err(error).with_context(|| {
+            format!("The {worker} worker task panicked or was cancelled")
+        }),
     }
 }
