@@ -108,6 +108,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run agent tests
         run: cargo test --all-targets
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
       - name: Validate PowerShell installer syntax
         shell: pwsh
         run: |

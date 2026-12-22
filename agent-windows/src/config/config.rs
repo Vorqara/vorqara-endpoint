@@ -103,6 +103,7 @@ impl AgentConfig {
 
     /// Extracts the backend host/IP component from `api_url` for firewall allow-rules
     /// during network isolation.
+    #[cfg(test)]
     pub fn api_host(&self) -> Option<String> {
         let without_scheme = self
             .api_url

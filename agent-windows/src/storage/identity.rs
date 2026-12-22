@@ -96,15 +96,15 @@ pub fn save_identity(path: &Path, identity: &AgentIdentity) -> Result<()> {
         bail!("Cannot persist incomplete endpoint identity.");
     }
 
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).with_context(|| {
-                format!(
-                    "Failed to create credential directory '{}'",
-                    parent.display()
-                )
-            })?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).with_context(|| {
+            format!(
+                "Failed to create credential directory '{}'",
+                parent.display()
+            )
+        })?;
     }
 
     let mut json_bytes = serde_json::to_vec(identity)?;
@@ -116,15 +116,15 @@ pub fn save_identity(path: &Path, identity: &AgentIdentity) -> Result<()> {
 }
 
 fn save_protected_document(path: &Path, magic: &[u8; 8], protected: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).with_context(|| {
-                format!(
-                    "Failed to create credential directory '{}'",
-                    parent.display()
-                )
-            })?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).with_context(|| {
+            format!(
+                "Failed to create credential directory '{}'",
+                parent.display()
+            )
+        })?;
     }
 
     let mut envelope = Vec::with_capacity(magic.len() + protected.len());

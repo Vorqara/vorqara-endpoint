@@ -2,7 +2,7 @@ use anyhow::Result;
 
 use crate::api::{
     client::ApiClient,
-    command_results::submit_command_result,
+    command_results::{CommandResultRequest, submit_command_result},
     commands::{get_pending_commands, mark_command_running},
 };
 
@@ -27,17 +27,14 @@ pub async fn process_pending_commands(api: &ApiClient, endpoint_id: &str, jwt: &
 
         match result {
             Ok(output) => {
-                submit_command_result(
-                    api,
-                    jwt,
-                    &command.id,
-                    true,
-                    false,
-                    Some(output),
-                    None,
-                    Some(0),
-                )
-                .await?;
+                let request = CommandResultRequest {
+                    success: true,
+                    unsupported: false,
+                    output: Some(output),
+                    error: None,
+                    exit_code: Some(0),
+                };
+                submit_command_result(api, jwt, &command.id, &request).await?;
                 log::info!("Command {} completed successfully.", command.id);
             }
 
@@ -46,17 +43,14 @@ pub async fn process_pending_commands(api: &ApiClient, endpoint_id: &str, jwt: &
                 let unsupported = err_msg.starts_with("NOT_IMPLEMENTED:");
                 log::error!("Command {} execution failed: {}", command.id, err_msg);
                 let output = unsupported.then(|| serde_json::json!({"status": "UNSUPPORTED"}));
-                submit_command_result(
-                    api,
-                    jwt,
-                    &command.id,
-                    false,
+                let request = CommandResultRequest {
+                    success: false,
                     unsupported,
                     output,
-                    Some(err_msg),
-                    if unsupported { None } else { Some(1) },
-                )
-                .await?;
+                    error: Some(err_msg),
+                    exit_code: if unsupported { None } else { Some(1) },
+                };
+                submit_command_result(api, jwt, &command.id, &request).await?;
             }
         }
     }

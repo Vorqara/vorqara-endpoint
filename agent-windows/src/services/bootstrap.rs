@@ -18,12 +18,13 @@ pub async fn bootstrap(api: &ApiClient, config: &AgentConfig) -> Result<AgentIde
     let pending_path = config.identity_path.with_extension("enrollment.dpapi");
     let (operation_id, enrollment_token) = match load_pending_enrollment(&pending_path)? {
         Some((operation_id, stored_token)) => {
-            if let Some(configured_token) = config.enrollment_token.as_deref() {
-                if !configured_token.trim().is_empty() && configured_token.trim() != stored_token {
-                    anyhow::bail!(
-                        "Configured enrollment token differs from the protected pending enrollment."
-                    );
-                }
+            if let Some(configured_token) = config.enrollment_token.as_deref()
+                && !configured_token.trim().is_empty()
+                && configured_token.trim() != stored_token
+            {
+                anyhow::bail!(
+                    "Configured enrollment token differs from the protected pending enrollment."
+                );
             }
             (operation_id, stored_token)
         }
