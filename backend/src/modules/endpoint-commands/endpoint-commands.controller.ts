@@ -3,10 +3,10 @@ import {
   Controller,
   ForbiddenException,
   Get,
-  Headers,
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 
@@ -21,11 +21,13 @@ import { TenantGuard } from '../../common/guards/tenant.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { Permissions } from '../../common/decorators/permissions.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { CurrentOrganizationId } from '../../common/decorators/current-organization-id.decorator';
 import { AgentJwtGuard } from '../../common/guards/agent-jwt.guard';
 import { PERMISSIONS } from '../permissions/constants/permissions.constants';
 
 import { EndpointCommandsService } from './endpoint-commands.service';
 import { CommandResultDto } from './dto/command-result.dto';
+import { ListEndpointCommandsQueryDto } from './dto/list-endpoint-commands-query.dto';
 import { QueueCommandDto } from './dto/queue-command.dto';
 
 @ApiTags('Endpoint Commands')
@@ -50,22 +52,15 @@ export class EndpointCommandsController {
     @Param('endpointId') endpointId: string,
     @Body() dto: QueueCommandDto,
     @CurrentUser() user: any,
-    @Headers('x-organization-id') orgId?: string,
+    @CurrentOrganizationId() organizationId: string,
   ) {
-    if (orgId) {
-      return this.endpointCommandsService.queueCommand(
-        endpointId,
-        dto.command,
-        dto.payload,
-        user?.id,
-        orgId,
-      );
-    }
     return this.endpointCommandsService.queueCommand(
       endpointId,
       dto.command,
+      organizationId,
       dto.payload,
       user?.id,
+      dto.operationId,
     );
   }
 
@@ -83,7 +78,7 @@ export class EndpointCommandsController {
     endpointId: string,
     @CurrentUser() agent: any,
   ) {
-    if (agent?.sub && agent.sub !== endpointId) {
+    if (agent.sub !== endpointId) {
       throw new ForbiddenException(
         'Agent not authorized to fetch commands for another endpoint.',
       );
@@ -91,6 +86,7 @@ export class EndpointCommandsController {
 
     return this.endpointCommandsService.getPendingCommands(
       endpointId,
+      agent.organizationId,
     );
   }
 
@@ -110,7 +106,7 @@ export class EndpointCommandsController {
   ) {
     return this.endpointCommandsService.markRunning(
       commandId,
-      agent?.sub,
+      agent.sub,
     );
   }
 
@@ -133,7 +129,7 @@ export class EndpointCommandsController {
     return this.endpointCommandsService.saveCommandResult(
       commandId,
       dto,
-      agent?.sub,
+      agent.sub,
     );
   }
 
@@ -149,8 +145,31 @@ export class EndpointCommandsController {
   })
   async command(
     @Param('commandId') commandId: string,
-    @Headers('x-organization-id') orgId?: string,
+    @CurrentOrganizationId() organizationId: string,
   ) {
-    return this.endpointCommandsService.getCommand(commandId, orgId);
+    return this.endpointCommandsService.getCommand(commandId, organizationId);
+  }
+
+  // ------------------------------------------------
+  // Dashboard lists paginated command history (Tenant Protected)
+  // ------------------------------------------------
+
+  @Get(':endpointId')
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.DEVICES_READ)
+  @ApiOperation({
+    summary: 'List command history for an endpoint (Dashboard)',
+  })
+  async history(
+    @Param('endpointId') endpointId: string,
+    @CurrentOrganizationId() organizationId: string,
+    @Query() query: ListEndpointCommandsQueryDto,
+  ) {
+    return this.endpointCommandsService.getCommandHistory(
+      endpointId,
+      organizationId,
+      query.page ?? 1,
+      query.limit ?? 20,
+    );
   }
 }

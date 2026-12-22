@@ -1,9 +1,6 @@
 use anyhow::Result;
 
-use crate::{
-    api::client::ApiClient,
-    device::health::SystemHealth,
-};
+use crate::{api::client::ApiClient, device::health::SystemHealth};
 
 pub async fn submit_health(
     api: &ApiClient,
@@ -11,10 +8,6 @@ pub async fn submit_health(
     jwt: &str,
     health: &SystemHealth,
 ) -> Result<()> {
-    api.post_authorized_no_response(
-        &format!("/endpoint-health/{}", endpoint_id),
-        jwt,
-        health,
-    )
-    .await
+    api.post_authorized_no_response(&format!("/endpoint-health/{}", endpoint_id), jwt, health)
+        .await
 }

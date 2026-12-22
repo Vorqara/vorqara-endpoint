@@ -1,0 +1,1747 @@
+VORQARA ENDPOINT - BACKEND SOURCE REVIEW
+
+
+========== backend\src\main.ts ==========
+import { NestFactory } from '@nestjs/core';
+import { ValidationPipe } from '@nestjs/common';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+
+import { AppModule } from './app.module';
+
+// Patch BigInt serialization for JSON responses across the platform
+(BigInt.prototype as any).toJSON = function () {
+  return Number(this);
+};
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule);
+
+  app.setGlobalPrefix('api');
+
+  // Configurable CORS for dashboard and approved origins
+  const allowedOrigins = process.env.ALLOWED_ORIGINS
+    ? process.env.ALLOWED_ORIGINS.split(',').map((origin) => origin.trim())
+    : [
+        'http://localhost:3000',
+        'http://localhost:3001',
+        'http://localhost:5173',
+      ];
+
+  app.enableCors({
+    origin: allowedOrigins,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    credentials: true,
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
+  });
+
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      forbidNonWhitelisted: true,
+    }),
+  );
+
+  const config = new DocumentBuilder()
+    .setTitle('Vorqara API')
+    .setDescription('Enterprise Endpoint Protection Platform')
+    .setVersion('1.0.0')
+    .addBearerAuth()
+    .build();
+
+  const document = SwaggerModule.createDocument(app, config);
+
+  SwaggerModule.setup('api/docs', app, document);
+
+  const port = process.env.PORT || 3000;
+  await app.listen(port);
+
+  console.log(`🚀 Vorqara API running on http://localhost:${port}/api`);
+  console.log(`📚 Swagger Docs: http://localhost:${port}/api/docs`);
+}
+
+bootstrap();
+
+
+========== backend\src\app.module.ts ==========
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+
+import { PrismaModule } from './database/prisma.module';
+
+import { AuthModule } from './modules/auth/auth.module';
+import { UsersModule } from './modules/users/users.module';
+import { OrganizationsModule } from './modules/organizations/organizations.module';
+import { PermissionsModule } from './modules/permissions/permissions.module';
+import { EndpointsModule } from './modules/endpoints/endpoints.module';
+import { AgentAuthModule } from './modules/agent-auth/agent-auth.module';
+import { EndpointCommandsModule } from './modules/endpoint-commands/endpoint-commands.module';
+import { EndpointHealthModule } from './modules/endpoint-health/endpoint-health.module';
+import { HealthIntelligenceModule } from './modules/health-intelligence/health-intelligence.module';
+import { EnrollmentTokensModule } from './modules/enrollment-tokens/enrollment-tokens.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+    }),
+
+    PrismaModule,
+
+    AuthModule,
+
+    UsersModule,
+
+    OrganizationsModule,
+
+    PermissionsModule,
+
+    EndpointsModule,
+
+    AgentAuthModule,
+
+    EndpointCommandsModule,
+
+    EndpointHealthModule,
+
+    HealthIntelligenceModule,
+
+    EnrollmentTokensModule,
+  ],
+
+  controllers: [],
+
+  providers: [],
+})
+export class AppModule {}
+
+
+========== backend\src\modules\auth\auth.controller.ts ==========
+import {
+  Body,
+  Controller,
+  Get,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+
+import { AuthService } from './auth.service';
+
+import { RegisterDto } from './dto/register.dto';
+import { LoginDto } from './dto/login.dto';
+
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+
+@ApiTags('Authentication')
+@Controller('auth')
+export class AuthController {
+  constructor(
+    private readonly authService: AuthService,
+  ) {}
+
+  @Post('register')
+  @ApiOperation({
+    summary: 'Register a new user',
+  })
+  register(@Body() dto: RegisterDto) {
+    return this.authService.register(dto);
+  }
+
+  @Post('login')
+  @ApiOperation({
+    summary: 'Login user',
+  })
+  login(@Body() dto: LoginDto) {
+    return this.authService.login(dto);
+  }
+
+  @Get('profile')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Get current authenticated user',
+  })
+  getProfile(@CurrentUser() user: any) {
+    return this.authService.getProfile(user.id);
+  }
+}
+
+
+========== backend\src\modules\auth\auth.service.ts ==========
+import {
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
+
+import { JwtService } from '@nestjs/jwt';
+import * as bcrypt from 'bcrypt';
+
+import { UsersService } from '../users/users.service';
+
+import { RegisterDto } from './dto/register.dto';
+import { LoginDto } from './dto/login.dto';
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly jwtService: JwtService,
+  ) {}
+
+  async register(registerDto: RegisterDto) {
+    const user = await this.usersService.create(
+      registerDto,
+    );
+
+    const permissions =
+      await this.usersService.getUserPermissions(
+        user.id,
+      );
+
+    const payload = {
+      sub: user.id,
+      email: user.email,
+      role: user.role,
+      permissions,
+    };
+
+    return {
+      accessToken:
+        await this.jwtService.signAsync(payload),
+      user,
+    };
+  }
+
+  async login(loginDto: LoginDto) {
+    const user =
+      await this.usersService.findByEmail(
+        loginDto.email,
+      );
+
+    if (!user) {
+      throw new UnauthorizedException(
+        'Invalid email or password.',
+      );
+    }
+
+    const passwordMatches =
+      await bcrypt.compare(
+        loginDto.password,
+        user.passwordHash,
+      );
+
+    if (!passwordMatches) {
+      throw new UnauthorizedException(
+        'Invalid email or password.',
+      );
+    }
+
+    const permissions =
+      await this.usersService.getUserPermissions(
+        user.id,
+      );
+
+    const payload = {
+      sub: user.id,
+      email: user.email,
+      role: user.role,
+      permissions,
+    };
+
+    return {
+      accessToken:
+        await this.jwtService.signAsync(payload),
+      user: this.usersService.sanitizeUser(user),
+    };
+  }
+
+  async getProfile(userId: string) {
+    const user =
+      await this.usersService.findById(userId);
+
+    if (!user) {
+      throw new UnauthorizedException();
+    }
+
+    return user;
+  }
+}
+
+
+========== backend\src\modules\organizations\organizations.controller.ts ==========
+import {
+  Body,
+  Controller,
+  Get,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+
+import { OrganizationsService } from './organizations.service';
+import { CreateOrganizationDto } from './dto/create-organization.dto';
+
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { Permissions } from '../../common/decorators/permissions.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { PERMISSIONS } from '../permissions/constants/permissions.constants';
+
+@ApiTags('Organizations')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller('organizations')
+export class OrganizationsController {
+  constructor(
+    private readonly organizationsService: OrganizationsService,
+  ) {}
+
+  @Permissions(PERMISSIONS.ORGANIZATIONS_CREATE)
+  @ApiOperation({
+    summary: 'Create a new organization',
+  })
+  @Post()
+  create(
+    @Body() createOrganizationDto: CreateOrganizationDto,
+    @CurrentUser() user: any,
+  ) {
+    return this.organizationsService.create(createOrganizationDto, user?.id);
+  }
+
+  @Permissions(PERMISSIONS.ORGANIZATIONS_READ)
+  @ApiOperation({
+    summary: 'List all active organizations',
+  })
+  @Get()
+  findAll(@CurrentUser() user: any) {
+    return this.organizationsService.findAll(user);
+  }
+}
+
+
+========== backend\src\modules\organizations\organizations.service.ts ==========
+import {
+  Injectable,
+  ConflictException,
+  Logger,
+} from '@nestjs/common';
+
+import { PrismaService } from '../../database/prisma.service';
+import { CreateOrganizationDto } from './dto/create-organization.dto';
+
+@Injectable()
+export class OrganizationsService {
+  private readonly logger = new Logger(OrganizationsService.name);
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  async create(createOrganizationDto: CreateOrganizationDto, userId?: string) {
+    // Check whether the slug already exists
+    const existingSlug = await this.prisma.organization.findUnique({
+      where: {
+        slug: createOrganizationDto.slug,
+      },
+    });
+
+    if (existingSlug) {
+      throw new ConflictException(
+        'Organization slug already exists.',
+      );
+    }
+
+    // Check whether the email already exists
+    if (createOrganizationDto.email) {
+      const existingEmail = await this.prisma.organization.findFirst({
+        where: {
+          email: createOrganizationDto.email,
+        },
+      });
+
+      if (existingEmail) {
+        throw new ConflictException(
+          'Organization email already exists.',
+        );
+      }
+    }
+
+    // Create the organization
+    const organization = await this.prisma.organization.create({
+      data: createOrganizationDto,
+    });
+
+    // If userId provided, automatically assign as owner with ORG_ADMIN role
+    if (userId) {
+      const orgAdminRole = await this.prisma.role.findFirst({
+        where: { name: 'ORG_ADMIN' },
+      });
+
+      if (orgAdminRole) {
+        await this.prisma.organizationMember.create({
+          data: {
+            organizationId: organization.id,
+            userId,
+            roleId: orgAdminRole.id,
+            isOwner: true,
+            joinedAt: new Date(),
+          },
+        });
+      }
+    }
+
+    this.logger.log(
+      `Organization created: ${organization.name}`,
+    );
+
+    return organization;
+  }
+
+  async findAll(user?: any) {
+    // Platform Super Admin can view all non-deleted organizations
+    if (user?.role === 'SUPER_ADMIN') {
+      return this.prisma.organization.findMany({
+        where: {
+          deletedAt: null,
+        },
+        orderBy: {
+          createdAt: 'desc',
+        },
+      });
+    }
+
+    // Otherwise, restrict to organizations where the user is an active member
+    if (user?.id) {
+      return this.prisma.organization.findMany({
+        where: {
+          deletedAt: null,
+          members: {
+            some: {
+              userId: user.id,
+            },
+          },
+        },
+        orderBy: {
+          createdAt: 'desc',
+        },
+      });
+    }
+
+    // Fallback if no user context
+    return this.prisma.organization.findMany({
+      where: {
+        deletedAt: null,
+      },
+      orderBy: {
+        createdAt: 'desc',
+      },
+    });
+  }
+}
+
+
+========== backend\src\modules\endpoints\endpoints.controller.ts ==========
+import {
+  Body,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  Headers,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { TenantGuard } from '../../common/guards/tenant.guard';
+import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { Permissions } from '../../common/decorators/permissions.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { AgentJwtGuard } from '../../common/guards/agent-jwt.guard';
+import { PERMISSIONS } from '../permissions/constants/permissions.constants';
+
+import { EndpointsService } from './endpoints.service';
+
+import { CreateEndpointDto } from './dto/create-endpoint.dto';
+import { UpdateEndpointDto } from './dto/update-endpoint.dto';
+import { HeartbeatDto } from './dto/heartbeat.dto';
+
+@ApiTags('Endpoints')
+@ApiBearerAuth()
+@Controller('endpoints')
+export class EndpointsController {
+  constructor(
+    private readonly endpointsService: EndpointsService,
+  ) {}
+
+  /*
+   |--------------------------------------------------------------------------
+   | Agent APIs
+   |--------------------------------------------------------------------------
+   */
+
+  @Post()
+  @UseGuards(AgentJwtGuard)
+  @ApiOperation({
+    summary: 'Register endpoint (Agent)',
+  })
+  register(
+    @Body()
+    dto: CreateEndpointDto,
+    @CurrentUser()
+    agent: any,
+  ) {
+    return this.endpointsService.register(dto, agent?.organizationId);
+  }
+
+  @Post(':id/heartbeat')
+  @UseGuards(AgentJwtGuard)
+  @ApiOperation({
+    summary: 'Endpoint heartbeat (Agent)',
+  })
+  heartbeat(
+    @Param('id')
+    id: string,
+    @Body()
+    dto: HeartbeatDto,
+    @CurrentUser()
+    agent: any,
+  ) {
+    if (agent?.sub && agent.sub !== id) {
+      throw new ForbiddenException(
+        'Agent not authorized to send heartbeat for another endpoint.',
+      );
+    }
+
+    return this.endpointsService.heartbeat(id, dto);
+  }
+
+  /*
+   |--------------------------------------------------------------------------
+   | Dashboard APIs (Tenant Protected)
+   |--------------------------------------------------------------------------
+   */
+
+  @Get('dashboard/summary')
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.DEVICES_READ)
+  @ApiOperation({
+    summary: 'Dashboard Summary',
+  })
+  dashboardSummary(
+    @Headers('x-organization-id') orgId?: string,
+  ) {
+    return this.endpointsService.dashboardSummary(orgId);
+  }
+
+  @Get()
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.DEVICES_READ)
+  @ApiOperation({
+    summary: 'Get all endpoints',
+  })
+  findAll(
+    @Headers('x-organization-id') orgId?: string,
+  ) {
+    return this.endpointsService.findAll(orgId);
+  }
+
+  @Get(':id')
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.DEVICES_READ)
+  @ApiOperation({
+    summary: 'Get endpoint by ID',
+  })
+  findOne(
+    @Param('id')
+    id: string,
+    @Headers('x-organization-id') orgId?: string,
+  ) {
+    return this.endpointsService.findOne(id, orgId);
+  }
+
+  @Patch(':id')
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.DEVICES_UPDATE)
+  @ApiOperation({
+    summary: 'Update endpoint',
+  })
+  update(
+    @Param('id')
+    id: string,
+    @Body()
+    dto: UpdateEndpointDto,
+    @Headers('x-organization-id') orgId?: string,
+  ) {
+    return this.endpointsService.update(id, dto, orgId);
+  }
+
+  @Delete(':id')
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.DEVICES_DELETE)
+  @ApiOperation({
+    summary: 'Delete endpoint',
+  })
+  remove(
+    @Param('id')
+    id: string,
+    @Headers('x-organization-id') orgId?: string,
+  ) {
+    return this.endpointsService.remove(id, orgId);
+  }
+
+  @Patch(':id/isolate')
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.ENDPOINT_ISOLATE)
+  @ApiOperation({
+    summary: 'Isolate endpoint',
+  })
+  isolate(
+    @Param('id')
+    id: string,
+    @Headers('x-organization-id') orgId?: string,
+  ) {
+    return this.endpointsService.isolate(id, orgId);
+  }
+
+  @Patch(':id/restore')
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.ENDPOINT_RESTORE)
+  @ApiOperation({
+    summary: 'Restore endpoint',
+  })
+  restore(
+    @Param('id')
+    id: string,
+    @Headers('x-organization-id') orgId?: string,
+  ) {
+    return this.endpointsService.restore(id, orgId);
+  }
+
+  @Post(':id/revoke-credentials')
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.DEVICES_UPDATE)
+  @ApiOperation({
+    summary: 'Revoke endpoint device credentials (Dashboard)',
+  })
+  revokeCredentials(
+    @Param('id')
+    id: string,
+    @Headers('x-organization-id') orgId?: string,
+  ) {
+    return this.endpointsService.revokeCredentials(id, orgId);
+  }
+}
+
+
+========== backend\src\modules\endpoints\endpoints.service.ts ==========
+import {
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+
+import {
+  EndpointStatus,
+  Prisma,
+} from '@prisma/client';
+
+import { PrismaService } from '../../database/prisma.service';
+
+import { CreateEndpointDto } from './dto/create-endpoint.dto';
+import { UpdateEndpointDto } from './dto/update-endpoint.dto';
+import { HeartbeatDto } from './dto/heartbeat.dto';
+
+const DEFAULT_BETA_ORG_ID = '00000000-0000-0000-0000-000000000001';
+
+@Injectable()
+export class EndpointsService {
+  constructor(
+    private readonly prisma: PrismaService,
+  ) {}
+
+  async register(dto: CreateEndpointDto, organizationId?: string) {
+    return this.prisma.endpoint.create({
+      data: {
+        hostname: dto.hostname,
+        deviceName: dto.deviceName,
+        operatingSystem: dto.operatingSystem,
+        osVersion: dto.osVersion,
+        agentVersion: dto.agentVersion,
+        serialNumber: dto.serialNumber,
+        ipAddress: dto.ipAddress,
+        macAddress: dto.macAddress,
+        username: dto.username,
+        organizationId: organizationId || DEFAULT_BETA_ORG_ID,
+        status:
+          dto.status ?? EndpointStatus.ONLINE,
+        lastSeenAt: new Date(),
+      },
+    });
+  }
+
+  async findAll(organizationId?: string) {
+    const where: Prisma.EndpointWhereInput = {};
+    if (organizationId) {
+      where.organizationId = organizationId;
+    }
+
+    return this.prisma.endpoint.findMany({
+      where,
+      orderBy: {
+        createdAt: 'desc',
+      },
+    });
+  }
+
+  async findOne(id: string, organizationId?: string) {
+    const where: Prisma.EndpointWhereInput = { id };
+    if (organizationId) {
+      where.organizationId = organizationId;
+    }
+
+    const endpoint = await this.prisma.endpoint.findFirst({
+      where,
+    });
+
+    if (!endpoint) {
+      throw new NotFoundException(
+        'Endpoint not found.',
+      );
+    }
+
+    return endpoint;
+  }
+
+  async update(
+    id: string,
+    dto: UpdateEndpointDto,
+    organizationId?: string,
+  ) {
+    await this.findOne(id, organizationId);
+
+    return this.prisma.endpoint.update({
+      where: {
+        id,
+      },
+      data: dto as Prisma.EndpointUpdateInput,
+    });
+  }
+
+  async remove(id: string, organizationId?: string) {
+    await this.findOne(id, organizationId);
+
+    return this.prisma.endpoint.delete({
+      where: {
+        id,
+      },
+    });
+  }
+
+  async heartbeat(
+    id: string,
+    dto: HeartbeatDto,
+  ) {
+    await this.findOne(id);
+
+    return this.prisma.endpoint.update({
+      where: {
+        id,
+      },
+      data: {
+        ipAddress: dto.ipAddress,
+        agentVersion: dto.agentVersion,
+        username: dto.username,
+        status: EndpointStatus.ONLINE,
+        lastSeenAt: new Date(),
+      },
+    });
+  }
+
+  async isolate(id: string, organizationId?: string) {
+    await this.findOne(id, organizationId);
+
+    return this.prisma.endpoint.update({
+      where: {
+        id,
+      },
+      data: {
+        status: EndpointStatus.ISOLATED,
+      },
+    });
+  }
+
+  async restore(id: string, organizationId?: string) {
+    await this.findOne(id, organizationId);
+
+    return this.prisma.endpoint.update({
+      where: {
+        id,
+      },
+      data: {
+        status: EndpointStatus.ONLINE,
+      },
+    });
+  }
+
+  async revokeCredentials(id: string, organizationId?: string) {
+    await this.findOne(id, organizationId);
+
+    return this.prisma.endpoint.update({
+      where: {
+        id,
+      },
+      data: {
+        credentialRevokedAt: new Date(),
+        status: EndpointStatus.RETIRED,
+      },
+    });
+  }
+
+  // ----------------------------------------
+  // Dashboard Summary
+  // ----------------------------------------
+
+  async dashboardSummary(organizationId?: string) {
+    const orgFilter = organizationId ? { organizationId } : {};
+
+    const totalEndpoints =
+      await this.prisma.endpoint.count({ where: orgFilter });
+
+    const onlineEndpoints =
+      await this.prisma.endpoint.count({
+        where: {
+          ...orgFilter,
+          status: EndpointStatus.ONLINE,
+        },
+      });
+
+    const offlineEndpoints =
+      await this.prisma.endpoint.count({
+        where: {
+          ...orgFilter,
+          status: EndpointStatus.OFFLINE,
+        },
+      });
+
+    const isolatedEndpoints =
+      await this.prisma.endpoint.count({
+        where: {
+          ...orgFilter,
+          status: EndpointStatus.ISOLATED,
+        },
+      });
+
+    const quarantinedEndpoints =
+      await this.prisma.endpoint.count({
+        where: {
+          ...orgFilter,
+          status: EndpointStatus.QUARANTINED,
+        },
+      });
+
+    const retiredEndpoints =
+      await this.prisma.endpoint.count({
+        where: {
+          ...orgFilter,
+          status: EndpointStatus.RETIRED,
+        },
+      });
+
+    return {
+      totalEndpoints,
+      onlineEndpoints,
+      offlineEndpoints,
+      isolatedEndpoints,
+      quarantinedEndpoints,
+      retiredEndpoints,
+    };
+  }
+}
+
+
+========== backend\src\modules\endpoint-health\endpoint-health.controller.ts ==========
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Headers,
+  Param,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+
+import { AgentJwtGuard } from '../../common/guards/agent-jwt.guard';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { TenantGuard } from '../../common/guards/tenant.guard';
+import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { Permissions } from '../../common/decorators/permissions.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { PERMISSIONS } from '../permissions/constants/permissions.constants';
+
+import { EndpointHealthService } from './endpoint-health.service';
+import { SubmitHealthDto } from './dto/submit-health.dto';
+
+@ApiTags('Endpoint Health')
+@ApiBearerAuth()
+@Controller('endpoint-health')
+export class EndpointHealthController {
+  constructor(
+    private readonly endpointHealthService: EndpointHealthService,
+  ) {}
+
+  @UseGuards(AgentJwtGuard)
+  @Post(':endpointId')
+  @ApiOperation({
+    summary: 'Submit endpoint health telemetry (Agent)',
+  })
+  async submitHealth(
+    @Param('endpointId')
+    endpointId: string,
+    @Body()
+    dto: SubmitHealthDto,
+    @CurrentUser()
+    agent: any,
+  ) {
+    if (agent?.sub && agent.sub !== endpointId) {
+      throw new ForbiddenException(
+        'Agent not authorized to submit health telemetry for another endpoint.',
+      );
+    }
+
+    return this.endpointHealthService.upsertHealth(
+      endpointId,
+      dto,
+    );
+  }
+
+  @Get(':endpointId')
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.DEVICES_READ)
+  @ApiOperation({
+    summary: 'Get health and security posture for a specific endpoint (Dashboard)',
+  })
+  async getHealth(
+    @Param('endpointId')
+    endpointId: string,
+    @Headers('x-organization-id')
+    orgId?: string,
+  ) {
+    return this.endpointHealthService.getHealth(
+      endpointId,
+      orgId,
+    );
+  }
+
+  @Get()
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.DEVICES_READ)
+  @ApiOperation({
+    summary: 'Get all endpoint health records (Dashboard)',
+  })
+  async getAllHealth(
+    @Headers('x-organization-id')
+    orgId?: string,
+  ) {
+    return this.endpointHealthService.getAllHealth(orgId);
+  }
+}
+
+
+========== backend\src\modules\endpoint-health\endpoint-health.service.ts ==========
+import { Injectable, NotFoundException } from '@nestjs/common';
+
+import { PrismaService } from '../../database/prisma.service';
+
+@Injectable()
+export class EndpointHealthService {
+  constructor(
+    private readonly prisma: PrismaService,
+  ) {}
+
+  async upsertHealth(
+    endpointId: string,
+    data: {
+      cpuUsage: number;
+      memoryUsage: number;
+      diskUsage: number;
+      uptimeSeconds: bigint | number;
+
+      defenderEnabled: boolean;
+      firewallEnabled: boolean;
+      bitLockerEnabled: boolean;
+      secureBootEnabled: boolean;
+      tpmEnabled: boolean;
+
+      agentRunning: boolean;
+      networkConnected: boolean;
+      pendingRestart: boolean;
+    },
+  ) {
+    const endpoint = await this.prisma.endpoint.findUnique({
+      where: { id: endpointId },
+    });
+
+    if (!endpoint) {
+      throw new NotFoundException('Endpoint not found.');
+    }
+
+    return this.prisma.endpointHealth.upsert({
+      where: {
+        endpointId,
+      },
+
+      create: {
+        endpointId,
+
+        cpuUsage: data.cpuUsage,
+        memoryUsage: data.memoryUsage,
+        diskUsage: data.diskUsage,
+        uptimeSeconds: BigInt(data.uptimeSeconds),
+
+        defenderEnabled: data.defenderEnabled,
+        firewallEnabled: data.firewallEnabled,
+        bitLockerEnabled: data.bitLockerEnabled,
+        secureBootEnabled: data.secureBootEnabled,
+        tpmEnabled: data.tpmEnabled,
+
+        agentRunning: data.agentRunning,
+        networkConnected: data.networkConnected,
+        pendingRestart: data.pendingRestart,
+
+        healthScore: 100,
+        securityScore: 100,
+        riskScore: 0,
+
+        lastCollected: new Date(),
+      },
+
+      update: {
+        cpuUsage: data.cpuUsage,
+        memoryUsage: data.memoryUsage,
+        diskUsage: data.diskUsage,
+        uptimeSeconds: BigInt(data.uptimeSeconds),
+
+        defenderEnabled: data.defenderEnabled,
+        firewallEnabled: data.firewallEnabled,
+        bitLockerEnabled: data.bitLockerEnabled,
+        secureBootEnabled: data.secureBootEnabled,
+        tpmEnabled: data.tpmEnabled,
+
+        agentRunning: data.agentRunning,
+        networkConnected: data.networkConnected,
+        pendingRestart: data.pendingRestart,
+
+        lastCollected: new Date(),
+      },
+    });
+  }
+
+  async getHealth(endpointId: string, organizationId?: string) {
+    if (organizationId) {
+      const endpoint = await this.prisma.endpoint.findFirst({
+        where: { id: endpointId, organizationId },
+      });
+
+      if (!endpoint) {
+        throw new NotFoundException('Endpoint health record not found.');
+      }
+    }
+
+    const health = await this.prisma.endpointHealth.findUnique({
+      where: {
+        endpointId,
+      },
+    });
+
+    if (!health) {
+      throw new NotFoundException('Endpoint health record not found.');
+    }
+
+    return health;
+  }
+
+  async getAllHealth(organizationId?: string) {
+    const where: any = {};
+    if (organizationId) {
+      where.endpoint = { organizationId };
+    }
+
+    return this.prisma.endpointHealth.findMany({
+      where,
+      orderBy: {
+        lastCollected: 'desc',
+      },
+    });
+  }
+}
+
+
+========== backend\src\modules\endpoint-commands\endpoint-commands.controller.ts ==========
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Headers,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { TenantGuard } from '../../common/guards/tenant.guard';
+import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { Permissions } from '../../common/decorators/permissions.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { AgentJwtGuard } from '../../common/guards/agent-jwt.guard';
+import { PERMISSIONS } from '../permissions/constants/permissions.constants';
+
+import { EndpointCommandsService } from './endpoint-commands.service';
+import { CommandResultDto } from './dto/command-result.dto';
+import { QueueCommandDto } from './dto/queue-command.dto';
+
+@ApiTags('Endpoint Commands')
+@ApiBearerAuth()
+@Controller('endpoint-commands')
+export class EndpointCommandsController {
+  constructor(
+    private readonly endpointCommandsService: EndpointCommandsService,
+  ) {}
+
+  // ------------------------------------------------
+  // Dashboard queues command (Tenant Protected)
+  // ------------------------------------------------
+
+  @Post(':endpointId')
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.DEVICES_UPDATE)
+  @ApiOperation({
+    summary: 'Queue a validated command for an endpoint (Authorized Dashboard)',
+  })
+  async queue(
+    @Param('endpointId') endpointId: string,
+    @Body() dto: QueueCommandDto,
+    @CurrentUser() user: any,
+    @Headers('x-organization-id') orgId?: string,
+  ) {
+    if (orgId) {
+      return this.endpointCommandsService.queueCommand(
+        endpointId,
+        dto.command,
+        dto.payload,
+        user?.id,
+        orgId,
+      );
+    }
+    return this.endpointCommandsService.queueCommand(
+      endpointId,
+      dto.command,
+      dto.payload,
+      user?.id,
+    );
+  }
+
+  // ------------------------------------------------
+  // Agent fetches pending commands
+  // ------------------------------------------------
+
+  @UseGuards(AgentJwtGuard)
+  @Get(':endpointId/pending')
+  @ApiOperation({
+    summary: 'Fetch pending commands for this endpoint (Agent)',
+  })
+  async pending(
+    @Param('endpointId')
+    endpointId: string,
+    @CurrentUser() agent: any,
+  ) {
+    if (agent?.sub && agent.sub !== endpointId) {
+      throw new ForbiddenException(
+        'Agent not authorized to fetch commands for another endpoint.',
+      );
+    }
+
+    return this.endpointCommandsService.getPendingCommands(
+      endpointId,
+    );
+  }
+
+  // ------------------------------------------------
+  // Agent marks command running
+  // ------------------------------------------------
+
+  @UseGuards(AgentJwtGuard)
+  @Patch(':commandId/running')
+  @ApiOperation({
+    summary: 'Mark command as RUNNING (Agent)',
+  })
+  async running(
+    @Param('commandId')
+    commandId: string,
+    @CurrentUser() agent: any,
+  ) {
+    return this.endpointCommandsService.markRunning(
+      commandId,
+      agent?.sub,
+    );
+  }
+
+  // ------------------------------------------------
+  // Agent submits result
+  // ------------------------------------------------
+
+  @UseGuards(AgentJwtGuard)
+  @Post(':commandId/result')
+  @ApiOperation({
+    summary: 'Submit command execution result (Agent)',
+  })
+  async result(
+    @Param('commandId')
+    commandId: string,
+    @Body()
+    dto: CommandResultDto,
+    @CurrentUser() agent: any,
+  ) {
+    return this.endpointCommandsService.saveCommandResult(
+      commandId,
+      dto,
+      agent?.sub,
+    );
+  }
+
+  // ------------------------------------------------
+  // Dashboard fetches single command
+  // ------------------------------------------------
+
+  @Get('command/:commandId')
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.DEVICES_READ)
+  @ApiOperation({
+    summary: 'Get details of a specific command (Dashboard)',
+  })
+  async command(
+    @Param('commandId') commandId: string,
+    @Headers('x-organization-id') orgId?: string,
+  ) {
+    return this.endpointCommandsService.getCommand(commandId, orgId);
+  }
+}
+
+
+========== backend\src\modules\endpoint-commands\endpoint-commands.service.ts ==========
+import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { CommandStatus } from '@prisma/client';
+
+import { PrismaService } from '../../database/prisma.service';
+import { CommandResultDto } from './dto/command-result.dto';
+
+@Injectable()
+export class EndpointCommandsService {
+  constructor(
+    private readonly prisma: PrismaService,
+  ) {}
+
+  // ------------------------------------------------
+  // Queue Command (Dashboard - Tenant Protected)
+  // ------------------------------------------------
+
+  async queueCommand(
+    endpointId: string,
+    command: string,
+    payload?: any,
+    createdBy?: string,
+    organizationId?: string,
+  ) {
+    const where: any = { id: endpointId };
+    if (organizationId) {
+      where.organizationId = organizationId;
+    }
+
+    const endpoint = await this.prisma.endpoint.findFirst({
+      where,
+    });
+
+    if (!endpoint) {
+      throw new NotFoundException('Endpoint not found.');
+    }
+
+    return this.prisma.endpointCommand.create({
+      data: {
+        endpointId,
+        command,
+        payload,
+        createdBy,
+      },
+    });
+  }
+
+  // ------------------------------------------------
+  // Pending Commands (Agent)
+  // ------------------------------------------------
+
+  async getPendingCommands(
+    endpointId: string,
+  ) {
+    const endpoint = await this.prisma.endpoint.findUnique({
+      where: { id: endpointId },
+    });
+
+    if (!endpoint) {
+      throw new NotFoundException('Endpoint not found.');
+    }
+
+    return this.prisma.endpointCommand.findMany({
+      where: {
+        endpointId,
+        status: CommandStatus.PENDING,
+      },
+      orderBy: {
+        createdAt: 'asc',
+      },
+    });
+  }
+
+  // ------------------------------------------------
+  // Running (Agent)
+  // ------------------------------------------------
+
+  async markRunning(
+    commandId: string,
+    agentEndpointId?: string,
+  ) {
+    const command = await this.prisma.endpointCommand.findUnique({
+      where: { id: commandId },
+    });
+
+    if (!command) {
+      throw new NotFoundException('Command not found.');
+    }
+
+    if (agentEndpointId && command.endpointId !== agentEndpointId) {
+      throw new ForbiddenException('Agent not authorized to update this command.');
+    }
+
+    return this.prisma.endpointCommand.update({
+      where: {
+        id: commandId,
+      },
+      data: {
+        status: CommandStatus.RUNNING,
+      },
+    });
+  }
+
+  // ------------------------------------------------
+  // Save Result (Agent)
+  // ------------------------------------------------
+
+  async saveCommandResult(
+    commandId: string,
+    result: CommandResultDto,
+    agentEndpointId?: string,
+  ) {
+    const command = await this.prisma.endpointCommand.findUnique({
+      where: { id: commandId },
+    });
+
+    if (!command) {
+      throw new NotFoundException('Command not found.');
+    }
+
+    if (agentEndpointId && command.endpointId !== agentEndpointId) {
+      throw new ForbiddenException('Agent not authorized to submit result for this command.');
+    }
+
+    return this.prisma.endpointCommand.update({
+      where: {
+        id: commandId,
+      },
+      data: {
+        status: result.success ? CommandStatus.COMPLETED : CommandStatus.FAILED,
+        output: result.output,
+        error: result.error,
+        exitCode: result.exitCode,
+        executedAt: new Date(),
+      },
+    });
+  }
+
+  // ------------------------------------------------
+  // Single Command (Dashboard - Tenant Protected)
+  // ------------------------------------------------
+
+  async getCommand(
+    commandId: string,
+    organizationId?: string,
+  ) {
+    const command = await this.prisma.endpointCommand.findUnique({
+      where: {
+        id: commandId,
+      },
+      include: {
+        endpoint: true,
+      },
+    });
+
+    if (!command) {
+      throw new NotFoundException('Command not found.');
+    }
+
+    if (organizationId && command.endpoint.organizationId !== organizationId) {
+      throw new NotFoundException('Command not found.');
+    }
+
+    return command;
+  }
+}
+
+
+========== backend\src\modules\enrollment-tokens\enrollment-tokens.controller.ts ==========
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { TenantGuard } from '../../common/guards/tenant.guard';
+import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { Permissions } from '../../common/decorators/permissions.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { PERMISSIONS } from '../permissions/constants/permissions.constants';
+
+import { EnrollmentTokensService } from './enrollment-tokens.service';
+import { CreateEnrollmentTokenDto } from './dto/create-enrollment-token.dto';
+import { EnrollEndpointDto } from './dto/enroll-endpoint.dto';
+
+@ApiTags('Enrollment & Device Provisioning')
+@Controller()
+export class EnrollmentTokensController {
+  constructor(
+    private readonly enrollmentTokensService: EnrollmentTokensService,
+  ) {}
+
+  // --------------------------------------------------------------------------
+  // Dashboard Organization APIs (Tenant Protected)
+  // --------------------------------------------------------------------------
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.DEVICES_CREATE)
+  @ApiOperation({
+    summary: 'Generate a new cryptographically secure enrollment token for an organization',
+  })
+  @Post('organizations/:orgId/enrollment-tokens')
+  createToken(
+    @Param('orgId') organizationId: string,
+    @Body() dto: CreateEnrollmentTokenDto,
+    @CurrentUser() user: any,
+  ) {
+    return this.enrollmentTokensService.createToken(
+      organizationId,
+      dto,
+      user?.id,
+    );
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.DEVICES_READ)
+  @ApiOperation({
+    summary: 'List all enrollment tokens for an organization',
+  })
+  @Get('organizations/:orgId/enrollment-tokens')
+  listTokens(@Param('orgId') organizationId: string) {
+    return this.enrollmentTokensService.listTokens(organizationId);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
+  @Permissions(PERMISSIONS.DEVICES_DELETE)
+  @ApiOperation({
+    summary: 'Revoke an active enrollment token',
+  })
+  @Delete('organizations/:orgId/enrollment-tokens/:tokenId')
+  revokeToken(
+    @Param('orgId') organizationId: string,
+    @Param('tokenId') tokenId: string,
+  ) {
+    return this.enrollmentTokensService.revokeToken(organizationId, tokenId);
+  }
+
+  // --------------------------------------------------------------------------
+  // Public Agent Enrollment API
+  // --------------------------------------------------------------------------
+
+  @ApiOperation({
+    summary: 'Enroll Windows endpoint device into organization using enrollment token',
+  })
+  @Post('agent/enroll')
+  enroll(@Body() dto: EnrollEndpointDto) {
+    return this.enrollmentTokensService.enrollEndpoint(dto);
+  }
+}
+
+
+========== backend\src\modules\enrollment-tokens\enrollment-tokens.service.ts ==========
+import {
+  Injectable,
+  NotFoundException,
+  ConflictException,
+  UnauthorizedException,
+  Logger,
+} from '@nestjs/common';
+import * as crypto from 'crypto';
+import * as bcrypt from 'bcrypt';
+import { EndpointStatus, OperatingSystem } from '@prisma/client';
+
+import { PrismaService } from '../../database/prisma.service';
+import { CreateEnrollmentTokenDto } from './dto/create-enrollment-token.dto';
+import { EnrollEndpointDto } from './dto/enroll-endpoint.dto';
+
+@Injectable()
+export class EnrollmentTokensService {
+  private readonly logger = new Logger(EnrollmentTokensService.name);
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Generates a cryptographically secure enrollment token for an organization.
+   * The raw token is returned once and NEVER stored in plaintext.
+   */
+  async createToken(
+    organizationId: string,
+    dto: CreateEnrollmentTokenDto,
+    userId?: string,
+  ) {
+    const organization = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+    });
+
+    if (!organization) {
+      throw new NotFoundException('Organization not found.');
+    }
+
+    // 256 bits of CSPRNG entropy
+    const entropy = crypto.randomBytes(32).toString('hex');
+    const rawToken = `vorq_enroll_${entropy}`;
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+
+    const expiresInDays = dto.expiresInDays && dto.expiresInDays > 0 ? dto.expiresInDays : 14;
+    const expiresAt = new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000);
+
+    const tokenRecord = await this.prisma.enrollmentToken.create({
+      data: {
+        organizationId,
+        name: dto.name,
+        tokenHash,
+        maxUses: dto.maxUses && dto.maxUses > 0 ? dto.maxUses : 1,
+        usedCount: 0,
+        isActive: true,
+        expiresAt,
+        createdBy: userId,
+      },
+    });
+
+    this.logger.log(
+      `Enrollment token '${tokenRecord.name}' created for organization ${organizationId}`,
+    );
+
+    return {
+      id: tokenRecord.id,
+      organizationId,
+      name: tokenRecord.name,
+      rawToken, // RETURNED ONLY ONCE
+      maxUses: tokenRecord.maxUses,
+      usedCount: tokenRecord.usedCount,
+      expiresAt: tokenRecord.expiresAt,
+      createdAt: tokenRecord.createdAt,
+    };
+  }
+
+  /**
+   * Lists enrollment tokens for an organization (omits tokenHash and rawToken).
+   */
+  async listTokens(organizationId: string) {
+    const tokens = await this.prisma.enrollmentToken.findMany({
+      where: { organizationId },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        organizationId: true,
+        name: true,
+        maxUses: true,
+        usedCount: true,
+        isActive: true,
+        expiresAt: true,
+        revokedAt: true,
+        createdBy: true,
+        createdAt: true,
+      },
+    });
+
+    return tokens;
+  }
+
+  /**
+   * Revokes an enrollment token immediately.
+   */
+  async revokeToken(organizationId: string, tokenId: string) {
+    const token = await this.prisma.enrollmentToken.findFirst({
+      where: { id: tokenId, organizationId },
+    });
+
+    if (!token) {
+      throw new NotFoundException('Enrollment token not found.');
+    }
+
+    const updated = await this.prisma.enrollmentToken.update({
+      where: { id: tokenId },
+      data: {
+        isActive: false,
+        revokedAt: new Date(),
+      },
+    });
+
+    this.logger.warn(`Enrollment token ${tokenId} revoked for organization ${organizationId}`);
+
+    return {
+      id: updated.id,
+      isActive: false,
+      revokedAt: updated.revokedAt,
+    };
+  }
+
+  /**
+   * Enrolls an endpoint device using a raw enrollment token.
+   * Atomically decrements/verifies usage, generates unique per-device credentials,
+   * binds endpoint strictly to the token's organization, and returns the raw deviceSecret once.
+   */
+  async enrollEndpoint(dto: EnrollEndpointDto) {
+    if (!dto.enrollmentToken || !dto.enrollmentToken.startsWith('vorq_enroll_')) {
+      throw new UnauthorizedException('Invalid enrollment token format.');
+    }
+
+    const tokenHash = crypto
+      .createHash('sha256')
+      .update(dto.enrollmentToken)
+      .digest('hex');
+
+    // Atomic transaction: verify token, update usage atomically, create endpoint
+    const result = await this.prisma.$transaction(async (tx) => {
+      const token = await tx.enrollmentToken.findFirst({
+        where: {
+          tokenHash,
+          isActive: true,
+          expiresAt: {
+            gt: new Date(),
+          },
+        },
+      });
+
+      if (!token || token.usedCount >= token.maxUses) {
+        throw new ConflictException(
+          'Enrollment token expired, revoked, or maximum uses exceeded.',
+        );
+      }
+
+      const willExhaustToken = (token.usedCount + 1) >= token.maxUses;
+
+      // Atomic conditional update: only increment if usedCount < maxUses
+      const updateResult = await tx.enrollmentToken.updateMany({
+        where: {
+          id: token.id,
+          isActive: true,
+          usedCount: {
+            lt: token.maxUses,
+          },
+          expiresAt: {
+            gt: new Date(),
+          },
+        },
+        data: {
+          usedCount: {
+            increment: 1,
+          },
+          ...(willExhaustToken ? { isActive: false } : {}),
+        },
+      });
+
+      if (updateResult.count === 0) {
+        throw new ConflictException(
+          'Enrollment token expired, revoked, or maximum uses exceeded.',
+        );
+      }
+
+      // Generate unique per-device secret (256-bit CSPRNG)
+      const rawDeviceSecret = `vorq_devsec_${crypto.randomBytes(32).toString('hex')}`;
+      const deviceSecretHash = await bcrypt.hash(rawDeviceSecret, 12);
+
+      const endpoint = await tx.endpoint.create({
+        data: {
+          organizationId: token.organizationId,
+          hostname: dto.hostname,
+          operatingSystem: dto.operatingSystem || OperatingSystem.WINDOWS,
+          osVersion: dto.osVersion,
+          agentVersion: dto.agentVersion,
+          macAddress: dto.macAddress,
+          serialNumber: dto.serialNumber,
+          username: dto.username,
+          status: EndpointStatus.ONLINE,
+          lastSeenAt: new Date(),
+          deviceSecretHash,
+          credentialIssuedAt: new Date(),
+        },
+      });
+
+      return {
+        endpointId: endpoint.id,
+        organizationId: token.organizationId,
+        deviceSecret: rawDeviceSecret, // RETURNED ONLY ONCE
+      };
+    });
+
+    this.logger.log(
+      `Endpoint '${dto.hostname}' enrolled successfully with ID ${result.endpointId} in org ${result.organizationId}`,
+    );
+
+    return result;
+  }
+}

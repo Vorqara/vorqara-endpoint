@@ -27,6 +27,11 @@ enum EndpointStatus {
   RETIRED
 }
 
+enum ConnectivityStatus {
+  ONLINE
+  OFFLINE
+}
+
 enum OperatingSystem {
   WINDOWS
   LINUX
@@ -38,6 +43,19 @@ enum CommandStatus {
   RUNNING
   COMPLETED
   FAILED
+  UNSUPPORTED
+}
+
+enum SecurityAuditOutcome {
+  SUCCESS
+  FAILURE
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REVOKED
 }
 
 model Organization {
@@ -55,12 +73,13 @@ model Organization {
   status           OrganizationStatus @default(TRIAL)
 
   members          OrganizationMember[]
+  invitations      DashboardInvitation[]
   endpoints        Endpoint[]
   enrollmentTokens EnrollmentToken[]
 
-  createdAt        DateTime           @default(now())
-  updatedAt        DateTime           @updatedAt
-  deletedAt        DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
 
   @@index([slug])
   @@index([status])
@@ -85,6 +104,8 @@ model User {
   lastLoginAt DateTime?
 
   memberships OrganizationMember[]
+  issuedInvitations    DashboardInvitation[] @relation("InvitationIssuer")
+  acceptedInvitations  DashboardInvitation[] @relation("InvitationAcceptedBy")
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -102,6 +123,7 @@ model Role {
 
   memberships     OrganizationMember[]
   rolePermissions RolePermission[]
+  invitations     DashboardInvitation[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -161,6 +183,32 @@ model OrganizationMember {
   @@index([userId])
 }
 
+model DashboardInvitation {
+  id                String           @id @default(uuid())
+  email             String
+  tokenHash         String           @unique
+  activeKey         String?          @unique
+  organizationId    String
+  roleId            String
+  issuedById        String
+  acceptedByUserId  String?
+  status            InvitationStatus @default(PENDING)
+  expiresAt         DateTime
+  acceptedAt        DateTime?
+  revokedAt         DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  role         Role         @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  issuedBy     User         @relation("InvitationIssuer", fields: [issuedById], references: [id], onDelete: Restrict)
+  acceptedBy   User?        @relation("InvitationAcceptedBy", fields: [acceptedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, email, status, expiresAt])
+  @@index([issuedById, createdAt])
+  @@index([expiresAt, status])
+}
+
 model Endpoint {
   id String @id @default(uuid())
 
@@ -183,6 +231,8 @@ model Endpoint {
   username String?
 
   status EndpointStatus @default(OFFLINE)
+
+  connectivityStatus ConnectivityStatus @default(OFFLINE)
 
   lastSeenAt DateTime?
 
@@ -214,12 +264,16 @@ model Endpoint {
   @@index([organizationId, hostname])
   @@index([serialNumber])
   @@index([macAddress])
+  @@unique([organizationId, serialNumber])
+  @@unique([organizationId, macAddress])
 }
 
 model EndpointCommand {
   id String @id @default(uuid())
 
   endpointId String
+
+  operationId String?
 
   endpoint Endpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
 
@@ -240,9 +294,11 @@ model EndpointCommand {
   createdAt DateTime @default(now())
 
   executedAt DateTime?
+  expiresAt DateTime?
 
   @@index([endpointId])
   @@index([status])
+  @@unique([endpointId, operationId])
 }
 
 model EndpointHealth {
@@ -260,15 +316,15 @@ model EndpointHealth {
 
   uptimeSeconds BigInt @default(0)
 
-  defenderEnabled Boolean @default(false)
+  defenderEnabled Boolean?
 
-  firewallEnabled Boolean @default(false)
+  firewallEnabled Boolean?
 
-  bitLockerEnabled Boolean @default(false)
+  bitLockerEnabled Boolean?
 
-  secureBootEnabled Boolean @default(false)
+  secureBootEnabled Boolean?
 
-  tpmEnabled Boolean @default(false)
+  tpmEnabled Boolean?
 
   agentRunning Boolean @default(true)
 
@@ -323,4 +379,52 @@ model EnrollmentToken {
   @@index([organizationId])
   @@index([tokenHash])
   @@index([isActive, expiresAt])
+}
+
+model AgentCredentialRecovery {
+  id                    String    @id @default(uuid())
+  operationId           String    @unique
+  endpointId            String
+  organizationId        String
+  previousSecretHash    String?
+  previousIssuedAt      DateTime?
+  rotatedIssuedAt       DateTime
+  replacementCiphertext String?
+  expiresAt             DateTime
+  completedAt           DateTime?
+  createdAt             DateTime  @default(now())
+
+  @@index([endpointId, expiresAt])
+  @@index([expiresAt])
+}
+
+model EnrollmentRecovery {
+  id                     String   @id @default(uuid())
+  operationId            String   @unique
+  enrollmentTokenId      String
+  endpointId             String
+  organizationId         String
+  deviceSecretCiphertext String?
+  expiresAt              DateTime
+  createdAt              DateTime @default(now())
+
+  @@index([enrollmentTokenId, expiresAt])
+  @@index([expiresAt])
+}
+
+model SecurityAuditEvent {
+  id             String               @id @default(uuid())
+  organizationId String?
+  actorId        String?
+  actorType      String?
+  eventType      String
+  targetType     String
+  targetId       String?
+  outcome        SecurityAuditOutcome
+  details        Json?
+  createdAt      DateTime             @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([eventType, createdAt])
 }

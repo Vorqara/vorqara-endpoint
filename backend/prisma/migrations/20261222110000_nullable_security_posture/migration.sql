@@ -1,0 +1,6 @@
+ALTER TABLE "EndpointHealth"
+ALTER COLUMN "defenderEnabled" DROP NOT NULL,
+ALTER COLUMN "firewallEnabled" DROP NOT NULL,
+ALTER COLUMN "bitLockerEnabled" DROP NOT NULL,
+ALTER COLUMN "secureBootEnabled" DROP NOT NULL,
+ALTER COLUMN "tpmEnabled" DROP NOT NULL;

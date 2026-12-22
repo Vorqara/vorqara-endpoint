@@ -18,6 +18,7 @@ import {
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { Permissions } from '../../common/decorators/permissions.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { PERMISSIONS } from './constants/permissions.constants';
 
 import { PermissionsService } from './permissions.service';
@@ -42,8 +43,9 @@ export class PermissionsController {
   create(
     @Body()
     dto: CreatePermissionDto,
+    @CurrentUser() user: any,
   ) {
-    return this.permissionsService.create(dto);
+    return this.permissionsService.create(dto, user.id);
   }
 
   @Get()
@@ -78,10 +80,12 @@ export class PermissionsController {
 
     @Body()
     dto: UpdatePermissionDto,
+    @CurrentUser() user: any,
   ) {
     return this.permissionsService.update(
       id,
       dto,
+      user.id,
     );
   }
 
@@ -93,7 +97,8 @@ export class PermissionsController {
   remove(
     @Param('id')
     id: string,
+    @CurrentUser() user: any,
   ) {
-    return this.permissionsService.remove(id);
+    return this.permissionsService.remove(id, user.id);
   }
 }

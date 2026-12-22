@@ -13,11 +13,18 @@ import { EndpointCommandsModule } from './modules/endpoint-commands/endpoint-com
 import { EndpointHealthModule } from './modules/endpoint-health/endpoint-health.module';
 import { HealthIntelligenceModule } from './modules/health-intelligence/health-intelligence.module';
 import { EnrollmentTokensModule } from './modules/enrollment-tokens/enrollment-tokens.module';
+import { SecurityAuditModule } from './modules/security-audit/security-audit.module';
+import { InvitationsModule } from './modules/invitations/invitations.module';
+import { RateLimitModule } from './common/rate-limit/rate-limit.module';
+import { HealthModule } from './modules/health/health.module';
+import { SecurityIntelligenceModule } from './modules/security-intelligence/security-intelligence.module';
+import { validateStartupEnvironment } from './config/environment.validation';
 
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
+      validate: validateStartupEnvironment,
     }),
 
     PrismaModule,
@@ -41,6 +48,15 @@ import { EnrollmentTokensModule } from './modules/enrollment-tokens/enrollment-t
     HealthIntelligenceModule,
 
     EnrollmentTokensModule,
+
+    SecurityAuditModule,
+
+    InvitationsModule,
+
+    RateLimitModule,
+
+    HealthModule,
+    SecurityIntelligenceModule,
   ],
 
   controllers: [],

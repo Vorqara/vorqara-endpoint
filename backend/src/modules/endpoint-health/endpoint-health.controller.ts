@@ -3,7 +3,6 @@ import {
   Controller,
   ForbiddenException,
   Get,
-  Headers,
   Param,
   Post,
   UseGuards,
@@ -21,6 +20,7 @@ import { TenantGuard } from '../../common/guards/tenant.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { Permissions } from '../../common/decorators/permissions.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { CurrentOrganizationId } from '../../common/decorators/current-organization-id.decorator';
 import { PERMISSIONS } from '../permissions/constants/permissions.constants';
 
 import { EndpointHealthService } from './endpoint-health.service';
@@ -47,7 +47,7 @@ export class EndpointHealthController {
     @CurrentUser()
     agent: any,
   ) {
-    if (agent?.sub && agent.sub !== endpointId) {
+    if (agent.sub !== endpointId) {
       throw new ForbiddenException(
         'Agent not authorized to submit health telemetry for another endpoint.',
       );
@@ -55,6 +55,7 @@ export class EndpointHealthController {
 
     return this.endpointHealthService.upsertHealth(
       endpointId,
+      agent.organizationId,
       dto,
     );
   }
@@ -68,12 +69,11 @@ export class EndpointHealthController {
   async getHealth(
     @Param('endpointId')
     endpointId: string,
-    @Headers('x-organization-id')
-    orgId?: string,
+    @CurrentOrganizationId() organizationId: string,
   ) {
     return this.endpointHealthService.getHealth(
       endpointId,
-      orgId,
+      organizationId,
     );
   }
 
@@ -84,9 +84,8 @@ export class EndpointHealthController {
     summary: 'Get all endpoint health records (Dashboard)',
   })
   async getAllHealth(
-    @Headers('x-organization-id')
-    orgId?: string,
+    @CurrentOrganizationId() organizationId: string,
   ) {
-    return this.endpointHealthService.getAllHealth(orgId);
+    return this.endpointHealthService.getAllHealth(organizationId);
   }
 }

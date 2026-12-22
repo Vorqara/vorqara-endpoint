@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   LogOut,
   ShieldCheck,
+  Users,
 } from "lucide-react";
 import { useDashboard } from "@/lib/context/dashboard-context";
 import { OrgSwitcher } from "./org-switcher";
@@ -37,6 +38,12 @@ const NAV_ITEMS = [
     label: "Security",
     href: "/dashboard/security",
     icon: ShieldCheck,
+    exact: false,
+  },
+  {
+    label: "Administration",
+    href: "/dashboard/admin",
+    icon: Users,
     exact: false,
   },
 ];

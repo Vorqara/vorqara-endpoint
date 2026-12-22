@@ -32,9 +32,8 @@ describe('AgentAuthController', () => {
 
   it('login should delegate to service.login', async () => {
     const dto = {
-      registrationKey: 'vorqara-agent-dev',
-      hostname: 'WIN-TEST',
-      operatingSystem: 'WINDOWS',
+      endpointId: 'ep-123',
+      deviceSecret: 'vorq_devsec_test123',
       agentVersion: '0.1.0',
     };
     service.login.mockResolvedValue({

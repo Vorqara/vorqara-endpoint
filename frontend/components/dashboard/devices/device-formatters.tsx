@@ -120,14 +120,14 @@ export function EndpointStatusBadge({ status }: { status: EndpointStatus }) {
       return (
         <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-400">
           <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-          Isolated
+          Marked isolated (unverified)
         </span>
       );
     case "QUARANTINED":
       return (
         <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-medium text-rose-400">
           <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
-          Quarantined
+          Marked quarantined (unverified)
         </span>
       );
     case "RETIRED":

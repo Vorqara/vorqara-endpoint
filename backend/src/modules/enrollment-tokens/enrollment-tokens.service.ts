@@ -7,9 +7,25 @@ import {
 } from '@nestjs/common';
 import * as crypto from 'crypto';
 import * as bcrypt from 'bcrypt';
-import { EndpointStatus, OperatingSystem } from '@prisma/client';
+import {
+  EndpointStatus,
+  OperatingSystem,
+  Prisma,
+  SecurityAuditOutcome,
+} from '@prisma/client';
 
 import { PrismaService } from '../../database/prisma.service';
+import {
+  endpointIdentifierConflict,
+  isEndpointIdentifierConflict,
+  normalizeMacAddress,
+  normalizeSerialNumber,
+} from '../../common/endpoint-identifiers';
+import { recordSecurityAuditEvent } from '../security-audit/security-audit.service';
+import {
+  decryptRecoverySecret,
+  encryptRecoverySecret,
+} from '../agent-auth/credential-recovery.crypto';
 import { CreateEnrollmentTokenDto } from './dto/create-enrollment-token.dto';
 import { EnrollEndpointDto } from './dto/enroll-endpoint.dto';
 
@@ -28,37 +44,56 @@ export class EnrollmentTokensService {
     dto: CreateEnrollmentTokenDto,
     userId?: string,
   ) {
-    const organization = await this.prisma.organization.findUnique({
-      where: { id: organizationId },
-    });
-
-    if (!organization) {
-      throw new NotFoundException('Organization not found.');
-    }
-
     // 256 bits of CSPRNG entropy
     const entropy = crypto.randomBytes(32).toString('hex');
     const rawToken = `vorq_enroll_${entropy}`;
-    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const tokenHash = crypto
+      .createHash('sha256')
+      .update(rawToken)
+      .digest('hex');
 
-    const expiresInDays = dto.expiresInDays && dto.expiresInDays > 0 ? dto.expiresInDays : 14;
-    const expiresAt = new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000);
+    const expiresInDays =
+      dto.expiresInDays && dto.expiresInDays > 0 ? dto.expiresInDays : 14;
+    const expiresAt = new Date(
+      Date.now() + expiresInDays * 24 * 60 * 60 * 1000,
+    );
 
-    const tokenRecord = await this.prisma.enrollmentToken.create({
-      data: {
+    const tokenRecord = await this.prisma.$transaction(async (tx) => {
+      const organization = await tx.organization.findFirst({
+        where: { id: organizationId, deletedAt: null },
+        select: { id: true },
+      });
+
+      if (!organization) {
+        throw new NotFoundException('Organization not found.');
+      }
+
+      const createdToken = await tx.enrollmentToken.create({
+        data: {
+          organizationId,
+          name: dto.name,
+          tokenHash,
+          maxUses: dto.maxUses && dto.maxUses > 0 ? dto.maxUses : 1,
+          usedCount: 0,
+          isActive: true,
+          expiresAt,
+          createdBy: userId,
+        },
+      });
+      await recordSecurityAuditEvent(tx, {
         organizationId,
-        name: dto.name,
-        tokenHash,
-        maxUses: dto.maxUses && dto.maxUses > 0 ? dto.maxUses : 1,
-        usedCount: 0,
-        isActive: true,
-        expiresAt,
-        createdBy: userId,
-      },
+        actorId: userId,
+        actorType: userId ? 'USER' : 'SYSTEM',
+        eventType: 'ENROLLMENT_TOKEN_CREATED',
+        targetType: 'ENROLLMENT_TOKEN',
+        targetId: createdToken.id,
+        outcome: SecurityAuditOutcome.SUCCESS,
+      });
+      return createdToken;
     });
 
     this.logger.log(
-      `Enrollment token '${tokenRecord.name}' created for organization ${organizationId}`,
+      `Enrollment token ${tokenRecord.id} created for organization ${organizationId}`,
     );
 
     return {
@@ -100,24 +135,38 @@ export class EnrollmentTokensService {
   /**
    * Revokes an enrollment token immediately.
    */
-  async revokeToken(organizationId: string, tokenId: string) {
-    const token = await this.prisma.enrollmentToken.findFirst({
-      where: { id: tokenId, organizationId },
+  async revokeToken(organizationId: string, tokenId: string, actorId: string) {
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const token = await tx.enrollmentToken.findFirst({
+        where: { id: tokenId, organizationId },
+      });
+
+      if (!token) {
+        throw new NotFoundException('Enrollment token not found.');
+      }
+
+      const revokedToken = await tx.enrollmentToken.update({
+        where: { id: tokenId },
+        data: {
+          isActive: false,
+          revokedAt: new Date(),
+        },
+      });
+      await recordSecurityAuditEvent(tx, {
+        organizationId,
+        actorId,
+        actorType: 'USER',
+        eventType: 'ENROLLMENT_TOKEN_REVOKED',
+        targetType: 'ENROLLMENT_TOKEN',
+        targetId: tokenId,
+        outcome: SecurityAuditOutcome.SUCCESS,
+      });
+      return revokedToken;
     });
 
-    if (!token) {
-      throw new NotFoundException('Enrollment token not found.');
-    }
-
-    const updated = await this.prisma.enrollmentToken.update({
-      where: { id: tokenId },
-      data: {
-        isActive: false,
-        revokedAt: new Date(),
-      },
-    });
-
-    this.logger.warn(`Enrollment token ${tokenId} revoked for organization ${organizationId}`);
+    this.logger.warn(
+      `Enrollment token ${tokenId} revoked for organization ${organizationId}`,
+    );
 
     return {
       id: updated.id,
@@ -132,7 +181,10 @@ export class EnrollmentTokensService {
    * binds endpoint strictly to the token's organization, and returns the raw deviceSecret once.
    */
   async enrollEndpoint(dto: EnrollEndpointDto) {
-    if (!dto.enrollmentToken || !dto.enrollmentToken.startsWith('vorq_enroll_')) {
+    if (
+      !dto.enrollmentToken ||
+      !dto.enrollmentToken.startsWith('vorq_enroll_')
+    ) {
       throw new UnauthorizedException('Invalid enrollment token format.');
     }
 
@@ -141,84 +193,217 @@ export class EnrollmentTokensService {
       .update(dto.enrollmentToken)
       .digest('hex');
 
-    // Atomic transaction: verify token, update usage atomically, create endpoint
-    const result = await this.prisma.$transaction(async (tx) => {
-      const token = await tx.enrollmentToken.findFirst({
-        where: {
-          tokenHash,
-          isActive: true,
-          expiresAt: {
-            gt: new Date(),
+    const prior = await this.recoverEnrollment(dto.operationId, tokenHash);
+    if (prior) return prior;
+
+    let result: {
+      endpointId: string;
+      organizationId: string;
+      deviceSecret: string;
+    };
+    try {
+      result = await this.prisma.$transaction(async (tx) => {
+        const token = await tx.enrollmentToken.findFirst({
+          where: { tokenHash },
+        });
+        if (!token) {
+          throw new UnauthorizedException('Invalid enrollment token.');
+        }
+
+        const existing = await tx.enrollmentRecovery.findUnique({
+          where: { operationId: dto.operationId },
+        });
+        if (existing) {
+          if (existing.enrollmentTokenId !== token.id) {
+            throw new UnauthorizedException('Enrollment operation is invalid.');
+          }
+          if (existing.expiresAt <= new Date()) {
+            throw new ConflictException(
+              'Enrollment recovery operation expired.',
+            );
+          }
+          const endpoint = await tx.endpoint.findFirst({
+            where: {
+              id: existing.endpointId,
+              organizationId: existing.organizationId,
+              credentialRevokedAt: null,
+              status: { not: EndpointStatus.RETIRED },
+            },
+            select: { id: true },
+          });
+          if (!endpoint) {
+            throw new UnauthorizedException(
+              'Endpoint credentials are revoked.',
+            );
+          }
+          await recordSecurityAuditEvent(tx, {
+            organizationId: existing.organizationId,
+            actorId: existing.endpointId,
+            actorType: 'ENDPOINT',
+            eventType: 'ENDPOINT_ENROLLMENT_RECOVERED',
+            targetType: 'ENDPOINT',
+            targetId: existing.endpointId,
+            outcome: SecurityAuditOutcome.SUCCESS,
+          });
+          if (!existing.deviceSecretCiphertext) {
+            throw new ConflictException(
+              'Enrollment recovery operation expired.',
+            );
+          }
+          return {
+            operationId: dto.operationId,
+            endpointId: existing.endpointId,
+            organizationId: existing.organizationId,
+            deviceSecret: decryptRecoverySecret(
+              existing.deviceSecretCiphertext,
+            ),
+          };
+        }
+
+        if (
+          !token.isActive ||
+          token.expiresAt <= new Date() ||
+          token.usedCount >= token.maxUses
+        ) {
+          throw new ConflictException(
+            'Enrollment token expired, revoked, or maximum uses exceeded.',
+          );
+        }
+        const willExhaustToken = token.usedCount + 1 >= token.maxUses;
+        const updateResult = await tx.enrollmentToken.updateMany({
+          where: {
+            id: token.id,
+            isActive: true,
+            usedCount: { lt: token.maxUses },
+            expiresAt: { gt: new Date() },
           },
-        },
-      });
-
-      if (!token || token.usedCount >= token.maxUses) {
-        throw new ConflictException(
-          'Enrollment token expired, revoked, or maximum uses exceeded.',
-        );
-      }
-
-      const willExhaustToken = (token.usedCount + 1) >= token.maxUses;
-
-      // Atomic conditional update: only increment if usedCount < maxUses
-      const updateResult = await tx.enrollmentToken.updateMany({
-        where: {
-          id: token.id,
-          isActive: true,
-          usedCount: {
-            lt: token.maxUses,
+          data: {
+            usedCount: { increment: 1 },
+            ...(willExhaustToken ? { isActive: false } : {}),
           },
-          expiresAt: {
-            gt: new Date(),
+        });
+        if (updateResult.count !== 1) {
+          throw new ConflictException(
+            'Enrollment token expired, revoked, or maximum uses exceeded.',
+          );
+        }
+
+        const rawDeviceSecret = `vorq_devsec_${crypto.randomBytes(32).toString('hex')}`;
+        const deviceSecretHash = await bcrypt.hash(rawDeviceSecret, 12);
+        const now = new Date();
+        const endpoint = await tx.endpoint.create({
+          data: {
+            organizationId: token.organizationId,
+            hostname: dto.hostname,
+            operatingSystem: dto.operatingSystem || OperatingSystem.WINDOWS,
+            osVersion: dto.osVersion,
+            agentVersion: dto.agentVersion,
+            macAddress: normalizeMacAddress(dto.macAddress),
+            serialNumber: normalizeSerialNumber(dto.serialNumber),
+            username: dto.username,
+            status: EndpointStatus.ONLINE,
+            connectivityStatus: 'ONLINE',
+            lastSeenAt: now,
+            deviceSecretHash,
+            credentialIssuedAt: now,
           },
-        },
-        data: {
-          usedCount: {
-            increment: 1,
+        });
+        await tx.enrollmentRecovery.create({
+          data: {
+            operationId: dto.operationId,
+            enrollmentTokenId: token.id,
+            endpointId: endpoint.id,
+            organizationId: token.organizationId,
+            deviceSecretCiphertext: encryptRecoverySecret(rawDeviceSecret),
+            expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
           },
-          ...(willExhaustToken ? { isActive: false } : {}),
-        },
-      });
-
-      if (updateResult.count === 0) {
-        throw new ConflictException(
-          'Enrollment token expired, revoked, or maximum uses exceeded.',
-        );
-      }
-
-      // Generate unique per-device secret (256-bit CSPRNG)
-      const rawDeviceSecret = `vorq_devsec_${crypto.randomBytes(32).toString('hex')}`;
-      const deviceSecretHash = await bcrypt.hash(rawDeviceSecret, 12);
-
-      const endpoint = await tx.endpoint.create({
-        data: {
+        });
+        await recordSecurityAuditEvent(tx, {
           organizationId: token.organizationId,
-          hostname: dto.hostname,
-          operatingSystem: dto.operatingSystem || OperatingSystem.WINDOWS,
-          osVersion: dto.osVersion,
-          agentVersion: dto.agentVersion,
-          macAddress: dto.macAddress,
-          serialNumber: dto.serialNumber,
-          username: dto.username,
-          status: EndpointStatus.ONLINE,
-          lastSeenAt: new Date(),
-          deviceSecretHash,
-          credentialIssuedAt: new Date(),
-        },
+          actorId: token.id,
+          actorType: 'ENROLLMENT_TOKEN',
+          eventType: 'ENDPOINT_ENROLLED',
+          targetType: 'ENDPOINT',
+          targetId: endpoint.id,
+          outcome: SecurityAuditOutcome.SUCCESS,
+        });
+        return {
+          operationId: dto.operationId,
+          endpointId: endpoint.id,
+          organizationId: token.organizationId,
+          deviceSecret: rawDeviceSecret,
+        };
       });
-
-      return {
-        endpointId: endpoint.id,
-        organizationId: token.organizationId,
-        deviceSecret: rawDeviceSecret, // RETURNED ONLY ONCE
-      };
-    });
+    } catch (error) {
+      const raced = await this.recoverEnrollment(dto.operationId, tokenHash);
+      if (raced) return raced;
+      if (isEndpointIdentifierConflict(error)) {
+        throw endpointIdentifierConflict();
+      }
+      throw error;
+    }
 
     this.logger.log(
       `Endpoint '${dto.hostname}' enrolled successfully with ID ${result.endpointId} in org ${result.organizationId}`,
     );
 
     return result;
+  }
+
+  private async recoverEnrollment(operationId: string, tokenHash: string) {
+    const recovery = await this.prisma.enrollmentRecovery.findUnique({
+      where: { operationId },
+    });
+    if (!recovery) return null;
+
+    const token = await this.prisma.enrollmentToken.findUnique({
+      where: { id: recovery.enrollmentTokenId },
+      select: { tokenHash: true },
+    });
+    if (!token || token.tokenHash !== tokenHash) {
+      throw new UnauthorizedException('Enrollment operation is invalid.');
+    }
+    if (recovery.expiresAt <= new Date()) {
+      await this.prisma.enrollmentRecovery.update({
+        where: { id: recovery.id },
+        data: { deviceSecretCiphertext: null },
+      });
+      throw new ConflictException('Enrollment recovery operation expired.');
+    }
+
+    const endpoint = await this.prisma.endpoint.findFirst({
+      where: {
+        id: recovery.endpointId,
+        organizationId: recovery.organizationId,
+        credentialRevokedAt: null,
+        status: { not: EndpointStatus.RETIRED },
+      },
+      select: { id: true },
+    });
+    if (!endpoint) {
+      throw new UnauthorizedException('Endpoint credentials are revoked.');
+    }
+
+    await this.prisma.$transaction((tx) =>
+      recordSecurityAuditEvent(tx, {
+        organizationId: recovery.organizationId,
+        actorId: recovery.endpointId,
+        actorType: 'ENDPOINT',
+        eventType: 'ENDPOINT_ENROLLMENT_RECOVERED',
+        targetType: 'ENDPOINT',
+        targetId: recovery.endpointId,
+        outcome: SecurityAuditOutcome.SUCCESS,
+      }),
+    );
+
+    if (!recovery.deviceSecretCiphertext) {
+      throw new ConflictException('Enrollment recovery operation expired.');
+    }
+    return {
+      operationId,
+      endpointId: recovery.endpointId,
+      organizationId: recovery.organizationId,
+      deviceSecret: decryptRecoverySecret(recovery.deviceSecretCiphertext),
+    };
   }
 }

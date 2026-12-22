@@ -3,6 +3,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import {
   IsBoolean,
   IsNumber,
+  IsOptional,
 } from 'class-validator';
 
 export class CalculateHealthDto {
@@ -24,23 +25,28 @@ export class CalculateHealthDto {
 
   @ApiProperty({ example: true })
   @IsBoolean()
-  defenderEnabled: boolean;
+  @IsOptional()
+  defenderEnabled?: boolean;
 
   @ApiProperty({ example: true })
   @IsBoolean()
-  firewallEnabled: boolean;
+  @IsOptional()
+  firewallEnabled?: boolean;
 
   @ApiProperty({ example: false })
   @IsBoolean()
-  bitlockerEnabled: boolean;
+  @IsOptional()
+  bitlockerEnabled?: boolean;
 
   @ApiProperty({ example: true })
   @IsBoolean()
-  secureBootEnabled: boolean;
+  @IsOptional()
+  secureBootEnabled?: boolean;
 
   @ApiProperty({ example: true })
   @IsBoolean()
-  tpmEnabled: boolean;
+  @IsOptional()
+  tpmEnabled?: boolean;
 
   @ApiProperty({ example: true })
   @IsBoolean()

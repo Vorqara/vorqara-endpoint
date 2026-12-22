@@ -23,7 +23,11 @@ interface EndpointCommandsPanelProps {
   endpoint: Endpoint;
 }
 
-type DiagnosticCommand = "GET_SYSTEM_INFO" | "process.list";
+type DiagnosticCommand =
+  | "GET_SYSTEM_INFO"
+  | "process.list"
+  | "process.terminate"
+  | "powershell.run";
 
 function CommandStatusBadge({ status }: { status: CommandStatus }) {
   switch (status) {
@@ -55,6 +59,13 @@ function CommandStatusBadge({ status }: { status: CommandStatus }) {
           FAILED
         </span>
       );
+    case "UNSUPPORTED":
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+          <Info className="h-3 w-3" />
+          UNSUPPORTED
+        </span>
+      );
     default:
       return (
         <span className="inline-flex items-center rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300">
@@ -68,6 +79,7 @@ export function EndpointCommandsPanel({ endpoint }: EndpointCommandsPanelProps) 
   const [commands, setCommands] = useState<EndpointCommand[]>([]);
   const [dispatchingCommand, setDispatchingCommand] =
     useState<DiagnosticCommand | null>(null);
+  const [processPid, setProcessPid] = useState("");
   const [dispatchError, setDispatchError] = useState<string | null>(null);
 
   const [lookupId, setLookupId] = useState("");
@@ -103,9 +115,13 @@ export function EndpointCommandsPanel({ endpoint }: EndpointCommandsPanelProps) 
   const activeCommandIds = useMemo(
     () =>
       commands
-        .filter((c) => c.status === "PENDING" || c.status === "RUNNING")
+        .filter(
+          (c) =>
+            !isRevokedOrRetired &&
+            (c.status === "PENDING" || c.status === "RUNNING"),
+        )
         .map((c) => c.id),
-    [commands],
+    [commands, isRevokedOrRetired],
   );
   const activeIdsKey = activeCommandIds.join(",");
 
@@ -122,14 +138,18 @@ export function EndpointCommandsPanel({ endpoint }: EndpointCommandsPanelProps) 
     return () => clearInterval(timer);
   }, [activeIdsKey, refreshSingleCommand]);
 
-  async function handleQueueCommand(commandName: DiagnosticCommand) {
+  async function handleQueueCommand(
+    commandName: DiagnosticCommand,
+    payload?: Record<string, unknown>,
+  ) {
     setDispatchError(null);
     setDispatchingCommand(commandName);
 
     try {
+      const operationId = crypto.randomUUID();
       const response = await api.post<EndpointCommand>(
         `/endpoint-commands/${endpoint.id}`,
-        { command: commandName },
+        { command: commandName, payload, operationId },
       );
       const created = response.data;
       setCommands((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
@@ -227,6 +247,58 @@ export function EndpointCommandsPanel({ endpoint }: EndpointCommandsPanelProps) 
               )}
               <span>List Processes</span>
             </button>
+
+            <button
+              type="button"
+              disabled={isRevokedOrRetired || dispatchingCommand !== null}
+              onClick={() =>
+                handleQueueCommand("powershell.run", {
+                  operation: "GET_MP_COMPUTER_STATUS",
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/10 px-3 py-1.5 text-xs font-medium text-violet-300 transition hover:bg-violet-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {dispatchingCommand === "powershell.run" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Play className="h-3.5 w-3.5" />
+              )}
+              <span>Get Defender Status</span>
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                min={1}
+                value={processPid}
+                onChange={(event) => setProcessPid(event.target.value)}
+                placeholder="PID"
+                aria-label="Process ID to terminate"
+                className="h-8 w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 text-xs text-white placeholder:text-slate-500 outline-none focus:border-rose-500"
+              />
+              <button
+                type="button"
+                disabled={
+                  isRevokedOrRetired ||
+                  dispatchingCommand !== null ||
+                  !/^[1-9]\d*$/.test(processPid)
+                }
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        `Terminate process PID ${processPid} on ${endpoint.hostname}?`,
+                      )
+                    ) return;
+                  handleQueueCommand("process.terminate", {
+                    pid: Number(processPid),
+                    });
+                  }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <XCircle className="h-3.5 w-3.5" />
+                <span>Terminate</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -237,11 +309,13 @@ export function EndpointCommandsPanel({ endpoint }: EndpointCommandsPanelProps) 
             <span>
               Command dispatch is disabled because this endpoint is{" "}
               <strong className="text-white">RETIRED</strong> or its credentials have been revoked.
+              Pending commands will not be delivered. A running command without a final accepted
+              result has an unverified outcome.
             </span>
           </div>
         )}
 
-        {!isRevokedOrRetired && endpoint.status === "OFFLINE" && (
+        {!isRevokedOrRetired && endpoint.connectivityStatus === "OFFLINE" && (
           <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
             <span>
@@ -339,9 +413,17 @@ export function EndpointCommandsPanel({ endpoint }: EndpointCommandsPanelProps) 
                         </span>
                         <span>Queued: {formatDateTime(cmd.createdAt)}</span>
                         {cmd.executedAt && (
-                          <span>Completed: {formatDateTime(cmd.executedAt)}</span>
+                          <span>Result reported: {formatDateTime(cmd.executedAt)}</span>
                         )}
                       </div>
+                      {isRevokedOrRetired &&
+                        (cmd.status === "PENDING" || cmd.status === "RUNNING") && (
+                          <p className="text-[11px] text-amber-300">
+                            {cmd.status === "PENDING"
+                              ? "This pending command will not be delivered to the retired endpoint."
+                              : "No final result was accepted before retirement; execution outcome is unverified."}
+                          </p>
+                        )}
                     </div>
 
                     <div className="flex items-center gap-1.5">
@@ -423,7 +505,7 @@ export function EndpointCommandsPanel({ endpoint }: EndpointCommandsPanelProps) 
               Host containment and remediation commands (
               <code className="text-slate-300">endpoint:scan</code>,{" "}
               <code className="text-slate-300">endpoint:isolate</code>,{" "}
-              <code className="text-slate-300">endpoint:restore</code>) are intentionally omitted from operational execution controls. The Windows Rust agent currently implements placeholder responses for these actions, and database-only isolation status changes are not exposed as live host isolation.
+              <code className="text-slate-300">endpoint:restore</code>) are disabled. Existing queued commands are reported as unsupported and are not marked completed.
             </p>
           </div>
         </div>

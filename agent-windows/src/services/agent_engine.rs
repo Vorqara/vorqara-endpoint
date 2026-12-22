@@ -1,29 +1,27 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
-use tokio::time::interval;
+use tokio::sync::RwLock;
+use tokio::time::{interval, sleep};
 
-use crate::api::{
-    auth::authenticate_agent,
-    client::ApiClient,
-    health::submit_health,
-    register::register_endpoint,
+use crate::api::auth::{
+    authenticate_agent, complete_device_secret_rotation, recover_device_secret,
+    rotate_device_secret,
 };
+use crate::api::client::{ApiClient, is_authentication_error, is_network_error};
+use crate::api::health::submit_health;
+use crate::config::config::AgentConfig;
+use crate::device::health::collect_health;
+use crate::services::bootstrap::bootstrap;
+use crate::services::command_processor::process_pending_commands;
+use crate::services::heartbeat_service::send_single_heartbeat;
+use crate::storage::identity::{AgentIdentity, save_identity};
 
-use crate::device::{
-    hardware::collect_device_info,
-    health::collect_health,
-};
-
-use crate::services::{
-    command_processor::process_pending_commands,
-    heartbeat_service::send_single_heartbeat,
-};
-
-use crate::storage::identity::{
-    load_identity,
-    save_identity,
-    AgentIdentity,
-};
+struct AgentSession {
+    identity: AgentIdentity,
+    access_token: String,
+}
 
 pub struct AgentEngine;
 
@@ -33,119 +31,324 @@ impl AgentEngine {
         log::info!("Vorqara Endpoint Agent");
         log::info!("====================================");
 
-        let api_url = std::env::var("VORQARA_API_URL")
-            .or_else(|_| std::env::var("API_URL"))
-            .unwrap_or_else(|_| "http://localhost:3000/api".to_string());
+        let config = AgentConfig::load(None)?;
+        let api = ApiClient::new(&config.api_url, config.allow_insecure_http)?;
+        let mut identity = bootstrap(&api, &config).await?;
+        let access_token = if identity.pending_rotation_operation_id.is_some() {
+            resume_pending_rotation(&api, &config.identity_path, &mut identity).await?
+        } else {
+            authenticate_with_retry(&api, &identity.endpoint_id, &identity.device_secret).await?
+        };
+        let session = Arc::new(RwLock::new(AgentSession {
+            identity,
+            access_token,
+        }));
 
-        let api = ApiClient::new(&api_url);
+        log::info!("Agent authenticated. Starting service workers.");
 
-        let (endpoint_id, jwt) =
-            if let Some(identity) = load_identity() {
-                log::info!("Loaded existing agent identity: {}", identity.endpoint_id);
-                (
-                    identity.endpoint_id,
-                    identity.jwt,
-                )
-            } else {
-                let registration_key = std::env::var("AGENT_REGISTRATION_KEY")
-                    .unwrap_or_else(|_| "vorqara-agent-dev".to_string());
-
-                log::info!("Authenticating with backend at {}...", api_url);
-
-                let device_info = collect_device_info();
-
-                let login = authenticate_agent(
-                    &api,
-                    &registration_key,
-                    &device_info.hostname,
-                    &device_info.operating_system,
-                    device_info.agent_version.as_deref().unwrap_or(env!("CARGO_PKG_VERSION")),
-                )
-                .await?;
-
-                log::info!("Agent authentication successful.");
-
-                let endpoint_id = register_endpoint(
-                    &api,
-                    &login.access_token,
-                    &device_info,
-                )
-                .await?;
-
-                log::info!("Endpoint registered with ID: {}", endpoint_id);
-
-                save_identity(&AgentIdentity {
-                    endpoint_id: endpoint_id.clone(),
-                    jwt: login.access_token.clone(),
-                })?;
-
-                (
-                    endpoint_id,
-                    login.access_token,
-                )
-            };
-
-        log::info!("Agent initialized. Starting independent asynchronous worker loops...");
-
-        // ---------------------------------------------------------
-        // Concurrently run independent asynchronous workers
-        // ---------------------------------------------------------
-        let heartbeat_api = api.clone();
-        let heartbeat_id = endpoint_id.clone();
-        let heartbeat_jwt = jwt.clone();
-        let heartbeat_task = tokio::spawn(async move {
-            let mut ticker = interval(Duration::from_secs(30));
-            loop {
-                ticker.tick().await;
-                if let Err(e) = send_single_heartbeat(&heartbeat_api, &heartbeat_id, &heartbeat_jwt).await {
-                    log::warn!("Heartbeat check failed: {}", e);
-                } else {
-                    log::debug!("Heartbeat delivered.");
-                }
-            }
-        });
-
-        let health_api = api.clone();
-        let health_id = endpoint_id.clone();
-        let health_jwt = jwt.clone();
-        let health_task = tokio::spawn(async move {
-            let mut ticker = interval(Duration::from_secs(60));
-            loop {
-                ticker.tick().await;
-                match collect_health() {
-                    Ok(health) => {
-                        if let Err(e) = submit_health(&health_api, &health_id, &health_jwt, &health).await {
-                            log::warn!("Telemetry submission failed: {}", e);
-                        } else {
-                            log::debug!("Telemetry successfully submitted.");
-                        }
-                    }
-                    Err(e) => {
-                        log::error!("Telemetry collection error: {}", e);
-                    }
-                }
-            }
-        });
-
-        let commands_api = api.clone();
-        let commands_id = endpoint_id.clone();
-        let commands_jwt = jwt.clone();
-        let commands_task = tokio::spawn(async move {
-            let mut ticker = interval(Duration::from_secs(10));
-            loop {
-                ticker.tick().await;
-                if let Err(e) = process_pending_commands(&commands_api, &commands_id, &commands_jwt).await {
-                    log::warn!("Pending command polling failed: {}", e);
-                }
-            }
-        });
+        let heartbeat_task = tokio::spawn(run_heartbeat_worker(
+            api.clone(),
+            Arc::clone(&session),
+            config.heartbeat_interval_secs,
+        ));
+        let health_task = tokio::spawn(run_health_worker(
+            api.clone(),
+            Arc::clone(&session),
+            config.health_interval_secs,
+        ));
+        let commands_task = tokio::spawn(run_command_worker(
+            api.clone(),
+            Arc::clone(&session),
+            config.command_interval_secs,
+        ));
+        let rotation_task = tokio::spawn(run_rotation_worker(
+            api,
+            session,
+            config.identity_path,
+            config.secret_rotation_interval_secs,
+        ));
 
         tokio::select! {
-            _ = heartbeat_task => log::error!("Heartbeat task terminated unexpectedly."),
-            _ = health_task => log::error!("Health task terminated unexpectedly."),
-            _ = commands_task => log::error!("Commands task terminated unexpectedly."),
+            result = heartbeat_task => result.context("Heartbeat worker task failed")?,
+            result = health_task => result.context("Health worker task failed")?,
+            result = commands_task => result.context("Command worker task failed")?,
+            result = rotation_task => result.context("Credential rotation worker task failed")?,
         }
-
-        Ok(())
     }
+}
+
+async fn authenticate_with_retry(
+    api: &ApiClient,
+    endpoint_id: &str,
+    device_secret: &str,
+) -> Result<String> {
+    let mut delay = Duration::from_secs(2);
+    for attempt in 1..=5 {
+        match authenticate_agent(api, endpoint_id, device_secret, env!("CARGO_PKG_VERSION")).await {
+            Ok(response) if !response.access_token.trim().is_empty() => {
+                return Ok(response.access_token);
+            }
+            Ok(_) => anyhow::bail!("Agent authentication response omitted the access token."),
+            Err(error) if is_network_error(&error) && attempt < 5 => {
+                log::warn!(
+                    "Temporary network failure during agent authentication; retrying attempt {}/5.",
+                    attempt + 1
+                );
+                sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_secs(30));
+            }
+            Err(error) => {
+                return Err(error).context(
+                    "Agent authentication failed. Verify network access and endpoint credentials.",
+                );
+            }
+        }
+    }
+    unreachable!("authentication retry loop always returns")
+}
+
+async fn run_heartbeat_worker(
+    api: ApiClient,
+    session: Arc<RwLock<AgentSession>>,
+    interval_secs: u64,
+) -> Result<()> {
+    let mut ticker = interval(Duration::from_secs(interval_secs));
+    ticker.tick().await;
+    loop {
+        ticker.tick().await;
+        let current = session.read().await;
+        if let Err(error) =
+            send_single_heartbeat(&api, &current.identity.endpoint_id, &current.access_token).await
+        {
+            if is_authentication_error(&error) {
+                return Err(error).context("Backend rejected the endpoint's current credentials.");
+            }
+            log::warn!(
+                "Heartbeat delivery failed: {}",
+                crate::logger::logger::redact_secrets(&error.to_string())
+            );
+        } else {
+            log::debug!("Heartbeat delivered.");
+        }
+    }
+}
+
+async fn run_health_worker(
+    api: ApiClient,
+    session: Arc<RwLock<AgentSession>>,
+    interval_secs: u64,
+) -> Result<()> {
+    let mut ticker = interval(Duration::from_secs(interval_secs));
+    ticker.tick().await;
+    loop {
+        ticker.tick().await;
+        let health = match collect_health() {
+            Ok(health) => health,
+            Err(error) => {
+                log::warn!(
+                    "Health collection failed: {}",
+                    crate::logger::logger::redact_secrets(&error.to_string())
+                );
+                continue;
+            }
+        };
+        let current = session.read().await;
+        if let Err(error) = submit_health(
+            &api,
+            &current.identity.endpoint_id,
+            &current.access_token,
+            &health,
+        )
+        .await
+        {
+            if is_authentication_error(&error) {
+                return Err(error).context("Backend rejected the endpoint's current credentials.");
+            }
+            log::warn!(
+                "Health telemetry submission failed: {}",
+                crate::logger::logger::redact_secrets(&error.to_string())
+            );
+        } else {
+            log::debug!("Health telemetry submitted.");
+        }
+    }
+}
+
+async fn run_command_worker(
+    api: ApiClient,
+    session: Arc<RwLock<AgentSession>>,
+    interval_secs: u64,
+) -> Result<()> {
+    let mut ticker = interval(Duration::from_secs(interval_secs));
+    ticker.tick().await;
+    loop {
+        ticker.tick().await;
+        let current = session.read().await;
+        if let Err(error) =
+            process_pending_commands(&api, &current.identity.endpoint_id, &current.access_token)
+                .await
+        {
+            if is_authentication_error(&error) {
+                return Err(error).context("Backend rejected the endpoint's current credentials.");
+            }
+            log::warn!(
+                "Pending command processing failed: {}",
+                crate::logger::logger::redact_secrets(&error.to_string())
+            );
+        }
+    }
+}
+
+async fn run_rotation_worker(
+    api: ApiClient,
+    session: Arc<RwLock<AgentSession>>,
+    identity_path: PathBuf,
+    interval_secs: u64,
+) -> Result<()> {
+    let mut ticker = interval(Duration::from_secs(interval_secs));
+    ticker.tick().await;
+    loop {
+        ticker.tick().await;
+        let mut current = session.write().await;
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        current.identity.pending_rotation_operation_id = Some(operation_id.clone());
+        current.identity.pending_rotation_secret = None;
+        save_identity(&identity_path, &current.identity)
+            .context("Rotation operation could not be stored securely.")?;
+
+        let replacement = match rotate_device_secret(
+            &api,
+            &current.access_token,
+            &operation_id,
+            &current.identity.device_secret,
+        )
+        .await
+        {
+            Ok(response) => response,
+            Err(rotation_error) => match recover_device_secret(
+                &api,
+                &current.identity.endpoint_id,
+                &operation_id,
+                &current.identity.device_secret,
+            )
+            .await
+            {
+                Ok(response) => response,
+                Err(recovery_error) => {
+                    return Err(recovery_error).context(format!(
+                        "Credential rotation outcome is unresolved; persisted operation will be recovered on restart (initial request: {}).",
+                        crate::logger::logger::redact_secrets(&rotation_error.to_string())
+                    ));
+                }
+            },
+        };
+        current.access_token = persist_and_complete_rotation(
+            &api,
+            &identity_path,
+            &mut current.identity,
+            &operation_id,
+            replacement,
+        )
+        .await?;
+        log::info!("Device secret rotation and endpoint re-authentication completed.");
+    }
+}
+
+async fn resume_pending_rotation(
+    api: &ApiClient,
+    identity_path: &std::path::Path,
+    identity: &mut AgentIdentity,
+) -> Result<String> {
+    let operation_id = identity
+        .pending_rotation_operation_id
+        .clone()
+        .context("Pending credential rotation is missing its operation identifier.")?;
+
+    if let Some(replacement_secret) = identity.pending_rotation_secret.clone() {
+        match authenticate_with_retry(api, &identity.endpoint_id, &replacement_secret).await {
+            Ok(access_token) => {
+                complete_device_secret_rotation(api, &access_token, &operation_id).await?;
+                identity.device_secret = replacement_secret;
+                identity.pending_rotation_operation_id = None;
+                identity.pending_rotation_secret = None;
+                save_identity(identity_path, identity)?;
+                return Ok(access_token);
+            }
+            Err(error) if is_network_error(&error) => return Err(error),
+            Err(_) => {}
+        }
+    }
+
+    match recover_device_secret(
+        api,
+        &identity.endpoint_id,
+        &operation_id,
+        &identity.device_secret,
+    )
+    .await
+    {
+        Ok(replacement) => {
+            return persist_and_complete_rotation(
+                api,
+                identity_path,
+                identity,
+                &operation_id,
+                replacement,
+            )
+            .await;
+        }
+        Err(recovery_error) => {
+            let old_token =
+                authenticate_with_retry(api, &identity.endpoint_id, &identity.device_secret)
+                    .await
+                    .context(format!(
+                        "Pending credential rotation recovery failed: {}",
+                        crate::logger::logger::redact_secrets(&recovery_error.to_string())
+                    ))?;
+            identity.pending_rotation_operation_id = None;
+            identity.pending_rotation_secret = None;
+            save_identity(identity_path, identity)?;
+            Ok(old_token)
+        }
+    }
+}
+
+async fn persist_and_complete_rotation(
+    api: &ApiClient,
+    identity_path: &std::path::Path,
+    identity: &mut AgentIdentity,
+    operation_id: &str,
+    replacement: crate::api::auth::RotateSecretResponse,
+) -> Result<String> {
+    if replacement.endpoint_id != identity.endpoint_id
+        || replacement.operation_id != operation_id
+        || replacement.device_secret.trim().is_empty()
+    {
+        anyhow::bail!("Credential rotation returned an invalid endpoint identity.");
+    }
+    let expires_at = chrono::DateTime::parse_from_rfc3339(&replacement.expires_at)
+        .context("Credential rotation returned an invalid recovery expiry.")?;
+    if expires_at <= chrono::Utc::now() {
+        anyhow::bail!("Credential rotation recovery has already expired.");
+    }
+
+    identity.pending_rotation_operation_id = Some(operation_id.to_string());
+    identity.pending_rotation_secret = Some(replacement.device_secret.clone());
+    save_identity(identity_path, identity)
+        .context("Replacement credential could not be stored securely.")?;
+
+    let access_token =
+        authenticate_with_retry(api, &identity.endpoint_id, &replacement.device_secret)
+            .await
+            .context("Re-authentication with the rotated device secret failed.")?;
+    complete_device_secret_rotation(api, &access_token, operation_id)
+        .await
+        .context("Backend did not acknowledge durable credential persistence.")?;
+
+    identity.device_secret = replacement.device_secret;
+    identity.pending_rotation_operation_id = None;
+    identity.pending_rotation_secret = None;
+    save_identity(identity_path, identity)
+        .context("Final credential identity could not be stored securely.")?;
+    Ok(access_token)
 }

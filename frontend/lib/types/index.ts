@@ -18,9 +18,16 @@ export type EndpointStatus =
   | 'QUARANTINED'
   | 'RETIRED';
 
+export type ConnectivityStatus = 'ONLINE' | 'OFFLINE';
+
 export type OperatingSystem = 'WINDOWS' | 'LINUX' | 'MACOS';
 
-export type CommandStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+export type CommandStatus =
+  | 'PENDING'
+  | 'RUNNING'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'UNSUPPORTED';
 
 export type FindingSeverity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
@@ -86,6 +93,7 @@ export interface Endpoint {
   macAddress: string | null;
   username: string | null;
   status: EndpointStatus;
+  connectivityStatus: ConnectivityStatus;
   lastSeenAt: string | null;
   registeredAt: string;
   organizationId: string;
@@ -116,11 +124,11 @@ export interface EndpointHealth {
   memoryUsage: number;
   diskUsage: number;
   uptimeSeconds: number;
-  defenderEnabled: boolean;
-  firewallEnabled: boolean;
-  bitLockerEnabled: boolean;
-  secureBootEnabled: boolean;
-  tpmEnabled: boolean;
+  defenderEnabled: boolean | null;
+  firewallEnabled: boolean | null;
+  bitLockerEnabled: boolean | null;
+  secureBootEnabled: boolean | null;
+  tpmEnabled: boolean | null;
   agentRunning: boolean;
   networkConnected: boolean;
   pendingRestart: boolean;
@@ -186,7 +194,11 @@ export interface EndpointCommand {
 }
 
 export interface QueueCommandInput {
-  command: 'GET_SYSTEM_INFO' | 'process.list' | 'endpoint:scan' | 'endpoint:isolate' | 'endpoint:restore';
+  command:
+    | 'GET_SYSTEM_INFO'
+    | 'process.list'
+    | 'process.terminate'
+    | 'powershell.run';
   payload?: Record<string, unknown>;
 }
 
@@ -199,11 +211,11 @@ export interface CalculateHealthInput {
   memoryUsage: number;
   diskUsage: number;
   uptimeSeconds: number;
-  defenderEnabled: boolean;
-  firewallEnabled: boolean;
-  bitlockerEnabled: boolean;
-  secureBootEnabled: boolean;
-  tpmEnabled: boolean;
+  defenderEnabled: boolean | null;
+  firewallEnabled: boolean | null;
+  bitlockerEnabled: boolean | null;
+  secureBootEnabled: boolean | null;
+  tpmEnabled: boolean | null;
   agentRunning: boolean;
   networkConnected: boolean;
   pendingRestart: boolean;
@@ -229,4 +241,11 @@ export interface HealthIntelligenceResult {
   riskLevel: FindingSeverity;
   findings: Finding[];
   recommendations: Recommendation[];
+}
+
+export interface SecurityRecommendationResult {
+  provider: 'disabled' | 'configured';
+  recommendations: string[];
+  groundedInEvidence: boolean;
+  warning?: string;
 }

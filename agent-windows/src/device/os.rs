@@ -1,11 +1,9 @@
-use hostname::get;
 use sysinfo::System;
 
+use super::hostname::get_hostname;
+
 pub fn hostname() -> String {
-    get()
-        .unwrap()
-        .to_string_lossy()
-        .to_string()
+    get_hostname()
 }
 
 pub fn os_name() -> String {
@@ -17,5 +15,8 @@ pub fn os_version() -> Option<String> {
 }
 
 pub fn username() -> Option<String> {
-    std::env::var("USERNAME").ok()
+    std::env::var("USERNAME")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }

@@ -1,0 +1,18 @@
+export const INVITABLE_ROLES = [
+  'ORG_ADMIN',
+  'SECURITY_ADMIN',
+  'SECURITY_ANALYST',
+  'HELPDESK',
+  'AUDITOR',
+  'VIEWER',
+] as const;
+
+export const ORGANIZATION_ADMIN_INVITABLE_ROLES = [
+  'SECURITY_ANALYST',
+  'HELPDESK',
+  'AUDITOR',
+  'VIEWER',
+] as const;
+
+export const INVITATION_TTL_MILLISECONDS = 7 * 24 * 60 * 60 * 1000;
+export const INVITATION_TOKEN_LENGTH = 43;

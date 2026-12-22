@@ -1,12 +1,12 @@
-import { IsEnum, IsObject, IsOptional } from 'class-validator';
+import { Prisma } from '@prisma/client';
+import { IsEnum, IsObject, IsOptional, IsUUID } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export enum AllowedEndpointCommand {
   GET_SYSTEM_INFO = 'GET_SYSTEM_INFO',
   PROCESS_LIST = 'process.list',
-  ENDPOINT_SCAN = 'endpoint:scan',
-  ENDPOINT_ISOLATE = 'endpoint:isolate',
-  ENDPOINT_RESTORE = 'endpoint:restore',
+  PROCESS_TERMINATE = 'process.terminate',
+  POWERSHELL_RUN = 'powershell.run',
 }
 
 export class QueueCommandDto {
@@ -16,8 +16,7 @@ export class QueueCommandDto {
     description: 'Restricted whitelisted command to execute on the endpoint',
   })
   @IsEnum(AllowedEndpointCommand, {
-    message:
-      'Command must be one of: GET_SYSTEM_INFO, process.list, endpoint:scan, endpoint:isolate, endpoint:restore',
+    message: 'Command must be one of: GET_SYSTEM_INFO, process.list',
   })
   command: AllowedEndpointCommand;
 
@@ -28,5 +27,14 @@ export class QueueCommandDto {
   })
   @IsOptional()
   @IsObject()
-  payload?: Record<string, any>;
+  payload?: Prisma.InputJsonObject;
+
+  @ApiProperty({
+    required: false,
+    example: '6ba7b810-9dad-11d1-80b4-00c04fd430c8',
+    description: 'Idempotency key for replay-safe command submission',
+  })
+  @IsOptional()
+  @IsUUID()
+  operationId?: string;
 }

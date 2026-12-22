@@ -3,8 +3,10 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { SecurityAuditOutcome } from '@prisma/client';
 
 import { PrismaService } from '../../database/prisma.service';
+import { recordSecurityAuditEvent } from '../security-audit/security-audit.service';
 
 import { CreatePermissionDto } from './dto/create-permission.dto';
 import { UpdatePermissionDto } from './dto/update-permission.dto';
@@ -17,22 +19,27 @@ export class PermissionsService {
 
   async create(
     dto: CreatePermissionDto,
+    actorId: string,
   ) {
-    const exists =
-      await this.prisma.permission.findUnique({
-        where: {
-          name: dto.name,
-        },
+    return this.prisma.$transaction(async (tx) => {
+      const exists = await tx.permission.findUnique({
+        where: { name: dto.name },
       });
 
-    if (exists) {
-      throw new ConflictException(
-        'Permission already exists.',
-      );
-    }
+      if (exists) {
+        throw new ConflictException('Permission already exists.');
+      }
 
-    return this.prisma.permission.create({
-      data: dto,
+      const permission = await tx.permission.create({ data: dto });
+      await recordSecurityAuditEvent(tx, {
+        actorId,
+        actorType: 'USER',
+        eventType: 'PERMISSION_CREATED',
+        targetType: 'PERMISSION',
+        targetId: permission.id,
+        outcome: SecurityAuditOutcome.SUCCESS,
+      });
+      return permission;
     });
   }
 
@@ -64,24 +71,54 @@ export class PermissionsService {
   async update(
     id: string,
     dto: UpdatePermissionDto,
+    actorId: string,
   ) {
-    await this.findOne(id);
+    return this.prisma.$transaction(async (tx) => {
+      const exists = await tx.permission.findUnique({
+        where: { id },
+        select: { id: true },
+      });
+      if (!exists) {
+        throw new NotFoundException('Permission not found.');
+      }
 
-    return this.prisma.permission.update({
-      where: {
-        id,
-      },
-      data: dto,
+      const permission = await tx.permission.update({
+        where: { id },
+        data: dto,
+      });
+      await recordSecurityAuditEvent(tx, {
+        actorId,
+        actorType: 'USER',
+        eventType: 'PERMISSION_UPDATED',
+        targetType: 'PERMISSION',
+        targetId: id,
+        outcome: SecurityAuditOutcome.SUCCESS,
+        details: { fields: Object.keys(dto) },
+      });
+      return permission;
     });
   }
 
-  async remove(id: string) {
-    await this.findOne(id);
+  async remove(id: string, actorId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const exists = await tx.permission.findUnique({
+        where: { id },
+        select: { id: true },
+      });
+      if (!exists) {
+        throw new NotFoundException('Permission not found.');
+      }
 
-    return this.prisma.permission.delete({
-      where: {
-        id,
-      },
+      const permission = await tx.permission.delete({ where: { id } });
+      await recordSecurityAuditEvent(tx, {
+        actorId,
+        actorType: 'USER',
+        eventType: 'PERMISSION_DELETED',
+        targetType: 'PERMISSION',
+        targetId: id,
+        outcome: SecurityAuditOutcome.SUCCESS,
+      });
+      return permission;
     });
   }
 }

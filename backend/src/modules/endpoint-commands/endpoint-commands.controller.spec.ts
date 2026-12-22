@@ -16,6 +16,7 @@ describe('EndpointCommandsController (Security Guards & Permissions)', () => {
     markRunning: jest.Mock;
     saveCommandResult: jest.Mock;
     getCommand: jest.Mock;
+    getCommandHistory: jest.Mock;
   };
   const reflector = new Reflector();
 
@@ -26,6 +27,7 @@ describe('EndpointCommandsController (Security Guards & Permissions)', () => {
       markRunning: jest.fn(),
       saveCommandResult: jest.fn(),
       getCommand: jest.fn(),
+      getCommandHistory: jest.fn(),
     };
     controller = new EndpointCommandsController(
       service as unknown as EndpointCommandsService,
@@ -80,13 +82,45 @@ describe('EndpointCommandsController (Security Guards & Permissions)', () => {
         'endpoint-1',
         { command: AllowedEndpointCommand.GET_SYSTEM_INFO },
         { id: 'admin-user-id' },
+        'org-1',
       );
 
       expect(service.queueCommand).toHaveBeenCalledWith(
         'endpoint-1',
         AllowedEndpointCommand.GET_SYSTEM_INFO,
+        'org-1',
         undefined,
         'admin-user-id',
+        undefined,
+      );
+    });
+
+    it('history should be protected by JwtAuthGuard, TenantGuard, PermissionsGuard and require devices:read', async () => {
+      const guards = Reflect.getMetadata(
+        '__guards__',
+        EndpointCommandsController.prototype.history,
+      );
+      const permissions = reflector.get<string[]>(
+        PERMISSIONS_KEY,
+        EndpointCommandsController.prototype.history,
+      );
+      expect(guards).toContain(JwtAuthGuard);
+      expect(guards).toContain(PermissionsGuard);
+      expect(permissions).toContain(PERMISSIONS.DEVICES_READ);
+
+      service.getCommandHistory.mockResolvedValue({
+        items: [],
+        total: 0,
+        page: 1,
+        limit: 20,
+      });
+
+      await controller.history('endpoint-1', 'org-1', { page: 2, limit: 15 });
+      expect(service.getCommandHistory).toHaveBeenCalledWith(
+        'endpoint-1',
+        'org-1',
+        2,
+        15,
       );
     });
   });

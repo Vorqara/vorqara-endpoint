@@ -16,7 +16,7 @@ use services::runtime::start_agent;
 async fn main() -> Result<()> {
     dotenvy::dotenv().ok();
 
-    env_logger::init();
+    logger::logger::init_logger();
 
     start_agent().await?;
 

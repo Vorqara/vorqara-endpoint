@@ -23,11 +23,7 @@ pub async fn get_pending_commands(
     Ok(response)
 }
 
-pub async fn mark_command_running(
-    api: &ApiClient,
-    command_id: &str,
-    jwt: &str,
-) -> Result<()> {
+pub async fn mark_command_running(api: &ApiClient, command_id: &str, jwt: &str) -> Result<()> {
     let endpoint = format!("/endpoint-commands/{}/running", command_id);
     api.patch_authorized_no_response(&endpoint, jwt).await
 }

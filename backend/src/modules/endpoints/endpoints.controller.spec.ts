@@ -10,7 +10,6 @@ import { PERMISSIONS_KEY } from '../../common/decorators/permissions.decorator';
 describe('EndpointsController (Permissions and Agent Guards)', () => {
   let controller: EndpointsController;
   let service: {
-    register: jest.Mock;
     heartbeat: jest.Mock;
     dashboardSummary: jest.Mock;
     findAll: jest.Mock;
@@ -19,12 +18,12 @@ describe('EndpointsController (Permissions and Agent Guards)', () => {
     remove: jest.Mock;
     isolate: jest.Mock;
     restore: jest.Mock;
+    revokeCredentials: jest.Mock;
   };
   const reflector = new Reflector();
 
   beforeEach(() => {
     service = {
-      register: jest.fn(),
       heartbeat: jest.fn(),
       dashboardSummary: jest.fn(),
       findAll: jest.fn(),
@@ -33,19 +32,14 @@ describe('EndpointsController (Permissions and Agent Guards)', () => {
       remove: jest.fn(),
       isolate: jest.fn(),
       restore: jest.fn(),
+      revokeCredentials: jest.fn(),
     };
-    controller = new EndpointsController(service as unknown as EndpointsService);
+    controller = new EndpointsController(
+      service as unknown as EndpointsService,
+    );
   });
 
   describe('Agent Endpoints', () => {
-    it('register should be guarded with AgentJwtGuard', () => {
-      const guards = Reflect.getMetadata(
-        '__guards__',
-        EndpointsController.prototype.register,
-      );
-      expect(guards).toContain(AgentJwtGuard);
-    });
-
     it('heartbeat should be guarded with AgentJwtGuard', () => {
       const guards = Reflect.getMetadata(
         '__guards__',
@@ -86,6 +80,14 @@ describe('EndpointsController (Permissions and Agent Guards)', () => {
         EndpointsController.prototype.restore,
       );
       expect(permissions).toContain(PERMISSIONS.ENDPOINT_RESTORE);
+    });
+
+    it('credential revocation should require devices:delete', () => {
+      const permissions = reflector.get<string[]>(
+        PERMISSIONS_KEY,
+        EndpointsController.prototype.revokeCredentials,
+      );
+      expect(permissions).toEqual([PERMISSIONS.DEVICES_DELETE]);
     });
   });
 });

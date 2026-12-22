@@ -14,6 +14,8 @@ import { TenantGuard } from '../../common/guards/tenant.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { Permissions } from '../../common/decorators/permissions.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { CurrentOrganizationId } from '../../common/decorators/current-organization-id.decorator';
+import { RateLimit } from '../../common/rate-limit/rate-limit.decorator';
 import { PERMISSIONS } from '../permissions/constants/permissions.constants';
 
 import { EnrollmentTokensService } from './enrollment-tokens.service';
@@ -35,11 +37,12 @@ export class EnrollmentTokensController {
   @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
   @Permissions(PERMISSIONS.DEVICES_CREATE)
   @ApiOperation({
-    summary: 'Generate a new cryptographically secure enrollment token for an organization',
+    summary:
+      'Generate a new cryptographically secure enrollment token for an organization',
   })
   @Post('organizations/:orgId/enrollment-tokens')
   createToken(
-    @Param('orgId') organizationId: string,
+    @CurrentOrganizationId() organizationId: string,
     @Body() dto: CreateEnrollmentTokenDto,
     @CurrentUser() user: any,
   ) {
@@ -57,7 +60,7 @@ export class EnrollmentTokensController {
     summary: 'List all enrollment tokens for an organization',
   })
   @Get('organizations/:orgId/enrollment-tokens')
-  listTokens(@Param('orgId') organizationId: string) {
+  listTokens(@CurrentOrganizationId() organizationId: string) {
     return this.enrollmentTokensService.listTokens(organizationId);
   }
 
@@ -69,10 +72,15 @@ export class EnrollmentTokensController {
   })
   @Delete('organizations/:orgId/enrollment-tokens/:tokenId')
   revokeToken(
-    @Param('orgId') organizationId: string,
+    @CurrentOrganizationId() organizationId: string,
     @Param('tokenId') tokenId: string,
+    @CurrentUser() user: any,
   ) {
-    return this.enrollmentTokensService.revokeToken(organizationId, tokenId);
+    return this.enrollmentTokensService.revokeToken(
+      organizationId,
+      tokenId,
+      user.id,
+    );
   }
 
   // --------------------------------------------------------------------------
@@ -80,7 +88,19 @@ export class EnrollmentTokensController {
   // --------------------------------------------------------------------------
 
   @ApiOperation({
-    summary: 'Enroll Windows endpoint device into organization using enrollment token',
+    summary:
+      'Enroll Windows endpoint device into organization using enrollment token',
+  })
+  @RateLimit({
+    name: 'agent-enroll',
+    ipLimit: 30,
+    windowMs: 10 * 60 * 1000,
+    identifier: {
+      field: 'enrollmentToken',
+      normalization: 'opaque',
+      limit: 5,
+      windowMs: 10 * 60 * 1000,
+    },
   })
   @Post('agent/enroll')
   enroll(@Body() dto: EnrollEndpointDto) {

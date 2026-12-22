@@ -1,10 +1,25 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { OperatingSystem } from '@prisma/client';
-import { IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import {
+  IsEnum,
+  IsMACAddress,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+} from 'class-validator';
 
 export class EnrollEndpointDto {
   @ApiProperty({
-    description: 'Raw cryptographic enrollment token provided by the organization administrator',
+    description:
+      'Stable idempotency identifier retained for enrollment recovery',
+  })
+  @IsUUID()
+  operationId: string;
+
+  @ApiProperty({
+    description:
+      'Raw cryptographic enrollment token provided by the organization administrator',
     example: 'vorq_enroll_8f293b1c...',
   })
   @IsString()
@@ -49,6 +64,7 @@ export class EnrollEndpointDto {
     example: '00:15:5D:01:23:45',
   })
   @IsString()
+  @IsMACAddress()
   @IsOptional()
   macAddress?: string;
 

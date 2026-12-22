@@ -41,6 +41,8 @@ export const PERMISSIONS = {
   PERMISSIONS_READ: 'permissions:read',
   PERMISSIONS_UPDATE: 'permissions:update',
   PERMISSIONS_DELETE: 'permissions:delete',
+
+  SECURITY_AUDIT_READ: 'security-audit:read',
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];

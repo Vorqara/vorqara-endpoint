@@ -173,7 +173,7 @@ export class HealthIntelligenceService {
      * -----------------------------
      */
 
-    if (!input.defenderEnabled) {
+    if (input.defenderEnabled === false) {
       securityScore -= 25;
 
       findings.push({
@@ -193,7 +193,7 @@ export class HealthIntelligenceService {
       });
     }
 
-    if (!input.firewallEnabled) {
+    if (input.firewallEnabled === false) {
       securityScore -= 20;
 
       findings.push({
@@ -213,7 +213,7 @@ export class HealthIntelligenceService {
       });
     }
 
-    if (!input.bitlockerEnabled) {
+    if (input.bitlockerEnabled === false) {
       securityScore -= 20;
 
       findings.push({
@@ -233,7 +233,7 @@ export class HealthIntelligenceService {
       });
     }
 
-    if (!input.secureBootEnabled) {
+    if (input.secureBootEnabled === false) {
       securityScore -= 15;
 
       findings.push({
@@ -253,7 +253,7 @@ export class HealthIntelligenceService {
       });
     }
 
-    if (!input.tpmEnabled) {
+    if (input.tpmEnabled === false) {
       securityScore -= 15;
 
       findings.push({

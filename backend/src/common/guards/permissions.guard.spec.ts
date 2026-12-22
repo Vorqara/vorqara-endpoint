@@ -16,12 +16,15 @@ describe('PermissionsGuard (Security & Access Control)', () => {
     guard = new PermissionsGuard(reflector as unknown as Reflector);
   });
 
-  const createMockContext = (user?: any): ExecutionContext => {
+  const createMockContext = (
+    user?: any,
+    requestFields: Record<string, any> = {},
+  ): ExecutionContext => {
     return {
       getHandler: jest.fn(),
       getClass: jest.fn(),
       switchToHttp: () => ({
-        getRequest: () => ({ user }),
+        getRequest: () => ({ ...requestFields, user }),
       }),
     } as unknown as ExecutionContext;
   };
@@ -69,5 +72,73 @@ describe('PermissionsGuard (Security & Access Control)', () => {
 
     // Should reject because 'users.read' does not match required 'users:read'
     expect(() => guard.canActivate(contextWithDot)).toThrow(ForbiddenException);
+  });
+
+  it('uses the requested organization membership role for tenant permissions', () => {
+    reflector.getAllAndOverride.mockReturnValue(['devices:read']);
+    const context = createMockContext(
+      {
+        id: 'user-1',
+        role: 'ORG_ADMIN',
+        permissions: ['devices:read'],
+      },
+      {
+        organizationId: 'org-1',
+        organizationMember: {
+          organizationId: 'org-1',
+          role: {
+            rolePermissions: [{ permission: { name: 'reports:read' } }],
+          },
+        },
+      },
+    );
+
+    expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
+  });
+
+  it('allows a tenant permission granted by the selected membership role', () => {
+    reflector.getAllAndOverride.mockReturnValue(['devices:read']);
+    const context = createMockContext(
+      { id: 'user-1', role: 'VIEWER', permissions: [] },
+      {
+        organizationId: 'org-1',
+        organizationMember: {
+          organizationId: 'org-1',
+          role: {
+            rolePermissions: [{ permission: { name: 'devices:read' } }],
+          },
+        },
+      },
+    );
+
+    expect(guard.canActivate(context)).toBe(true);
+  });
+
+  it('fails closed when tenant context has no matching membership', () => {
+    reflector.getAllAndOverride.mockReturnValue(['devices:read']);
+    const context = createMockContext(
+      { id: 'user-1', role: 'ORG_ADMIN', permissions: ['devices:read'] },
+      {
+        organizationId: 'org-1',
+        organizationMember: {
+          organizationId: 'org-2',
+          role: {
+            rolePermissions: [{ permission: { name: 'devices:read' } }],
+          },
+        },
+      },
+    );
+
+    expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
+  });
+
+  it('retains explicit global permissions for SUPER_ADMIN tenant access', () => {
+    reflector.getAllAndOverride.mockReturnValue(['devices:read']);
+    const context = createMockContext(
+      { id: 'admin-1', role: 'SUPER_ADMIN', permissions: ['devices:read'] },
+      { organizationId: 'org-1' },
+    );
+
+    expect(guard.canActivate(context)).toBe(true);
   });
 });

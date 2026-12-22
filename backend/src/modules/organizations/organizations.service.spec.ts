@@ -1,11 +1,13 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConflictException } from '@nestjs/common';
+import { OrganizationStatus, RoleType } from '@prisma/client';
 import { OrganizationsService } from './organizations.service';
 import { PrismaService } from '../../database/prisma.service';
 
 describe('OrganizationsService', () => {
   let service: OrganizationsService;
   let prisma: {
+    $transaction: jest.Mock;
     organization: {
       findUnique: jest.Mock;
       findFirst: jest.Mock;
@@ -18,10 +20,14 @@ describe('OrganizationsService', () => {
     organizationMember: {
       create: jest.Mock;
     };
+    securityAuditEvent: {
+      create: jest.Mock;
+    };
   };
 
   beforeEach(async () => {
     prisma = {
+      $transaction: jest.fn(),
       organization: {
         findUnique: jest.fn(),
         findFirst: jest.fn(),
@@ -34,7 +40,11 @@ describe('OrganizationsService', () => {
       organizationMember: {
         create: jest.fn(),
       },
+      securityAuditEvent: {
+        create: jest.fn().mockResolvedValue({ id: 'audit-1' }),
+      },
     };
+    prisma.$transaction.mockImplementation((callback) => callback(prisma));
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -67,6 +77,8 @@ describe('OrganizationsService', () => {
       name: 'Acme Corp',
       slug: 'acme-corp',
       email: 'info@acme.com',
+      country: 'Nigeria',
+      timezone: 'Africa/Lagos',
     });
 
     expect(result.id).toBe('org-1');
@@ -94,7 +106,13 @@ describe('OrganizationsService', () => {
     });
 
     const result = await service.create(
-      { name: 'Acme Corp', slug: 'acme-corp' },
+      {
+        name: 'Acme Corp',
+        slug: 'acme-corp',
+        email: 'info@acme.com',
+        country: 'Nigeria',
+        timezone: 'Africa/Lagos',
+      },
       'user-123',
     );
 
@@ -106,6 +124,9 @@ describe('OrganizationsService', () => {
         isOwner: true,
       }),
     });
+    expect(prisma.role.findFirst).toHaveBeenCalledWith({
+      where: { name: 'ORG_ADMIN', type: RoleType.SYSTEM },
+    });
   });
 
   it('create should throw ConflictException if slug already exists', async () => {
@@ -115,6 +136,9 @@ describe('OrganizationsService', () => {
       service.create({
         name: 'Acme Corp',
         slug: 'acme-corp',
+        email: 'info@acme.com',
+        country: 'Nigeria',
+        timezone: 'Africa/Lagos',
       }),
     ).rejects.toThrow(ConflictException);
   });
@@ -133,7 +157,11 @@ describe('OrganizationsService', () => {
           members: {
             some: {
               userId: 'user-123',
+              joinedAt: { not: null },
             },
+          },
+          status: {
+            in: [OrganizationStatus.ACTIVE, OrganizationStatus.TRIAL],
           },
         }),
       }),

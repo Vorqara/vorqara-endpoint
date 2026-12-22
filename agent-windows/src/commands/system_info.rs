@@ -1,11 +1,7 @@
 use anyhow::Result;
 use serde::Serialize;
 
-use crate::device::{
-    hardware,
-    network,
-    os,
-};
+use crate::device::{hardware, network, os};
 
 #[derive(Debug, Serialize)]
 pub struct SystemInformation {

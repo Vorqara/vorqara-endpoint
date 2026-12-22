@@ -1,75 +1,48 @@
 import {
+  BadRequestException,
+  ConflictException,
   Injectable,
+  NotImplementedException,
   NotFoundException,
 } from '@nestjs/common';
 
-import {
-  EndpointStatus,
-  Prisma,
-} from '@prisma/client';
+import { EndpointStatus, Prisma, SecurityAuditOutcome } from '@prisma/client';
 
 import { PrismaService } from '../../database/prisma.service';
 
-import { CreateEndpointDto } from './dto/create-endpoint.dto';
 import { UpdateEndpointDto } from './dto/update-endpoint.dto';
 import { HeartbeatDto } from './dto/heartbeat.dto';
-
-const DEFAULT_BETA_ORG_ID = '00000000-0000-0000-0000-000000000001';
+import { ENDPOINT_PUBLIC_SELECT } from './endpoint-public.select';
+import { recordSecurityAuditEvent } from '../security-audit/security-audit.service';
+import {
+  endpointIdentifierConflict,
+  isEndpointIdentifierConflict,
+  normalizeMacAddress,
+  normalizeSerialNumber,
+} from '../../common/endpoint-identifiers';
 
 @Injectable()
 export class EndpointsService {
-  constructor(
-    private readonly prisma: PrismaService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
-  async register(dto: CreateEndpointDto, organizationId?: string) {
-    return this.prisma.endpoint.create({
-      data: {
-        hostname: dto.hostname,
-        deviceName: dto.deviceName,
-        operatingSystem: dto.operatingSystem,
-        osVersion: dto.osVersion,
-        agentVersion: dto.agentVersion,
-        serialNumber: dto.serialNumber,
-        ipAddress: dto.ipAddress,
-        macAddress: dto.macAddress,
-        username: dto.username,
-        organizationId: organizationId || DEFAULT_BETA_ORG_ID,
-        status:
-          dto.status ?? EndpointStatus.ONLINE,
-        lastSeenAt: new Date(),
-      },
-    });
-  }
-
-  async findAll(organizationId?: string) {
-    const where: Prisma.EndpointWhereInput = {};
-    if (organizationId) {
-      where.organizationId = organizationId;
-    }
-
+  async findAll(organizationId: string) {
     return this.prisma.endpoint.findMany({
-      where,
+      where: { organizationId },
+      select: ENDPOINT_PUBLIC_SELECT,
       orderBy: {
         createdAt: 'desc',
       },
     });
   }
 
-  async findOne(id: string, organizationId?: string) {
-    const where: Prisma.EndpointWhereInput = { id };
-    if (organizationId) {
-      where.organizationId = organizationId;
-    }
-
+  async findOne(id: string, organizationId: string) {
     const endpoint = await this.prisma.endpoint.findFirst({
-      where,
+      where: { id, organizationId },
+      select: ENDPOINT_PUBLIC_SELECT,
     });
 
     if (!endpoint) {
-      throw new NotFoundException(
-        'Endpoint not found.',
-      );
+      throw new NotFoundException('Endpoint not found.');
     }
 
     return endpoint;
@@ -78,137 +51,266 @@ export class EndpointsService {
   async update(
     id: string,
     dto: UpdateEndpointDto,
-    organizationId?: string,
+    organizationId: string,
+    actorId: string,
   ) {
-    await this.findOne(id, organizationId);
+    if (Object.prototype.hasOwnProperty.call(dto, 'status')) {
+      throw new BadRequestException(
+        'Endpoint lifecycle status cannot be changed through general updates.',
+      );
+    }
 
-    return this.prisma.endpoint.update({
-      where: {
-        id,
-      },
-      data: dto as Prisma.EndpointUpdateInput,
+    const data: Prisma.EndpointUpdateInput = {
+      ...dto,
+      ...(dto.serialNumber !== undefined
+        ? { serialNumber: normalizeSerialNumber(dto.serialNumber) }
+        : {}),
+      ...(dto.macAddress !== undefined
+        ? { macAddress: normalizeMacAddress(dto.macAddress) }
+        : {}),
+    };
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await this.assertEndpointInOrganization(tx, id, organizationId);
+        const endpoint = await tx.endpoint.update({
+          where: { id },
+          data,
+          select: ENDPOINT_PUBLIC_SELECT,
+        });
+        await recordSecurityAuditEvent(tx, {
+          organizationId,
+          actorId,
+          actorType: 'USER',
+          eventType: 'ENDPOINT_UPDATED',
+          targetType: 'ENDPOINT',
+          targetId: id,
+          outcome: SecurityAuditOutcome.SUCCESS,
+          details: { fields: Object.keys(dto) },
+        });
+        return endpoint;
+      });
+    } catch (error) {
+      if (isEndpointIdentifierConflict(error)) {
+        throw endpointIdentifierConflict();
+      }
+
+      throw error;
+    }
+  }
+
+  async remove(id: string, organizationId: string, actorId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await this.assertEndpointInOrganization(tx, id, organizationId);
+      const endpoint = await tx.endpoint.delete({
+        where: { id },
+        select: ENDPOINT_PUBLIC_SELECT,
+      });
+      await recordSecurityAuditEvent(tx, {
+        organizationId,
+        actorId,
+        actorType: 'USER',
+        eventType: 'ENDPOINT_DELETED',
+        targetType: 'ENDPOINT',
+        targetId: id,
+        outcome: SecurityAuditOutcome.SUCCESS,
+      });
+      return endpoint;
     });
   }
 
-  async remove(id: string, organizationId?: string) {
-    await this.findOne(id, organizationId);
-
-    return this.prisma.endpoint.delete({
+  async heartbeat(id: string, organizationId: string, dto: HeartbeatDto) {
+    const updated = await this.prisma.endpoint.updateMany({
       where: {
         id,
-      },
-    });
-  }
-
-  async heartbeat(
-    id: string,
-    dto: HeartbeatDto,
-  ) {
-    await this.findOne(id);
-
-    return this.prisma.endpoint.update({
-      where: {
-        id,
+        organizationId,
+        credentialRevokedAt: null,
+        status: { not: EndpointStatus.RETIRED },
       },
       data: {
         ipAddress: dto.ipAddress,
         agentVersion: dto.agentVersion,
         username: dto.username,
-        status: EndpointStatus.ONLINE,
+        connectivityStatus: 'ONLINE',
         lastSeenAt: new Date(),
       },
     });
-  }
 
-  async isolate(id: string, organizationId?: string) {
-    await this.findOne(id, organizationId);
+    if (updated.count !== 1) {
+      throw new NotFoundException('Endpoint not found.');
+    }
 
-    return this.prisma.endpoint.update({
+    const endpoint = await this.prisma.endpoint.findFirst({
       where: {
         id,
+        organizationId,
+        credentialRevokedAt: null,
+        status: { not: EndpointStatus.RETIRED },
       },
-      data: {
-        status: EndpointStatus.ISOLATED,
-      },
+      select: ENDPOINT_PUBLIC_SELECT,
     });
+    if (!endpoint) throw new NotFoundException('Endpoint not found.');
+    return endpoint;
   }
 
-  async restore(id: string, organizationId?: string) {
-    await this.findOne(id, organizationId);
-
-    return this.prisma.endpoint.update({
-      where: {
-        id,
-      },
-      data: {
-        status: EndpointStatus.ONLINE,
-      },
-    });
+  async isolate(
+    id: string,
+    organizationId: string,
+    actorId: string,
+  ): Promise<never> {
+    return this.rejectUnsupportedNetworkAction(
+      id,
+      organizationId,
+      actorId,
+      'isolate',
+    );
   }
 
-  async revokeCredentials(id: string, organizationId?: string) {
-    await this.findOne(id, organizationId);
+  async restore(
+    id: string,
+    organizationId: string,
+    actorId: string,
+  ): Promise<never> {
+    return this.rejectUnsupportedNetworkAction(
+      id,
+      organizationId,
+      actorId,
+      'restore',
+    );
+  }
 
-    return this.prisma.endpoint.update({
-      where: {
+  async revokeCredentials(id: string, organizationId: string, actorId: string) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const current = await this.findEndpointInOrganization(
+        tx,
         id,
-      },
-      data: {
-        credentialRevokedAt: new Date(),
-        status: EndpointStatus.RETIRED,
-      },
+        organizationId,
+      );
+
+      if (
+        current.status === EndpointStatus.RETIRED ||
+        current.credentialRevokedAt !== null
+      ) {
+        await recordSecurityAuditEvent(tx, {
+          organizationId,
+          actorId,
+          actorType: 'USER',
+          eventType: 'ENDPOINT_CREDENTIALS_REVOKE_REJECTED',
+          targetType: 'ENDPOINT',
+          targetId: id,
+          outcome: SecurityAuditOutcome.FAILURE,
+          details: { reason: 'ENDPOINT_ALREADY_RETIRED_OR_REVOKED' },
+        });
+        return { kind: 'already-retired' as const };
+      }
+
+      const revokedAt = new Date();
+      const update = await tx.endpoint.updateMany({
+        where: {
+          id,
+          organizationId,
+          status: current.status,
+          credentialRevokedAt: null,
+        },
+        data: {
+          credentialRevokedAt: revokedAt,
+          status: EndpointStatus.RETIRED,
+        },
+      });
+
+      if (update.count !== 1) {
+        await recordSecurityAuditEvent(tx, {
+          organizationId,
+          actorId,
+          actorType: 'USER',
+          eventType: 'ENDPOINT_CREDENTIALS_REVOKE_REJECTED',
+          targetType: 'ENDPOINT',
+          targetId: id,
+          outcome: SecurityAuditOutcome.FAILURE,
+          details: { reason: 'ENDPOINT_STATE_CHANGED' },
+        });
+        return { kind: 'state-changed' as const };
+      }
+
+      const endpoint = await tx.endpoint.findFirst({
+        where: { id, organizationId },
+        select: ENDPOINT_PUBLIC_SELECT,
+      });
+
+      if (!endpoint) {
+        throw new NotFoundException('Endpoint not found.');
+      }
+
+      await recordSecurityAuditEvent(tx, {
+        organizationId,
+        actorId,
+        actorType: 'USER',
+        eventType: 'ENDPOINT_CREDENTIALS_REVOKED',
+        targetType: 'ENDPOINT',
+        targetId: id,
+        outcome: SecurityAuditOutcome.SUCCESS,
+        details: {
+          fromStatus: current.status,
+          toStatus: EndpointStatus.RETIRED,
+        },
+      });
+      return { kind: 'retired' as const, endpoint };
     });
+
+    if (result.kind !== 'retired') {
+      throw new ConflictException(
+        'Endpoint is already retired or its lifecycle state changed.',
+      );
+    }
+
+    return result.endpoint;
   }
 
   // ----------------------------------------
   // Dashboard Summary
   // ----------------------------------------
 
-  async dashboardSummary(organizationId?: string) {
-    const orgFilter = organizationId ? { organizationId } : {};
+  async dashboardSummary(organizationId: string) {
+    const orgFilter = { organizationId };
 
-    const totalEndpoints =
-      await this.prisma.endpoint.count({ where: orgFilter });
+    const totalEndpoints = await this.prisma.endpoint.count({
+      where: orgFilter,
+    });
 
-    const onlineEndpoints =
-      await this.prisma.endpoint.count({
-        where: {
-          ...orgFilter,
-          status: EndpointStatus.ONLINE,
-        },
-      });
+    const onlineEndpoints = await this.prisma.endpoint.count({
+      where: {
+        ...orgFilter,
+        connectivityStatus: 'ONLINE',
+      },
+    });
 
-    const offlineEndpoints =
-      await this.prisma.endpoint.count({
-        where: {
-          ...orgFilter,
-          status: EndpointStatus.OFFLINE,
-        },
-      });
+    const offlineEndpoints = await this.prisma.endpoint.count({
+      where: {
+        ...orgFilter,
+        connectivityStatus: 'OFFLINE',
+      },
+    });
 
-    const isolatedEndpoints =
-      await this.prisma.endpoint.count({
-        where: {
-          ...orgFilter,
-          status: EndpointStatus.ISOLATED,
-        },
-      });
+    const isolatedEndpoints = await this.prisma.endpoint.count({
+      where: {
+        ...orgFilter,
+        status: EndpointStatus.ISOLATED,
+      },
+    });
 
-    const quarantinedEndpoints =
-      await this.prisma.endpoint.count({
-        where: {
-          ...orgFilter,
-          status: EndpointStatus.QUARANTINED,
-        },
-      });
+    const quarantinedEndpoints = await this.prisma.endpoint.count({
+      where: {
+        ...orgFilter,
+        status: EndpointStatus.QUARANTINED,
+      },
+    });
 
-    const retiredEndpoints =
-      await this.prisma.endpoint.count({
-        where: {
-          ...orgFilter,
-          status: EndpointStatus.RETIRED,
-        },
-      });
+    const retiredEndpoints = await this.prisma.endpoint.count({
+      where: {
+        ...orgFilter,
+        status: EndpointStatus.RETIRED,
+      },
+    });
 
     return {
       totalEndpoints,
@@ -218,5 +320,89 @@ export class EndpointsService {
       quarantinedEndpoints,
       retiredEndpoints,
     };
+  }
+
+  private async assertEndpointInOrganization(
+    transaction: Prisma.TransactionClient,
+    id: string,
+    organizationId: string,
+  ) {
+    const endpoint = await transaction.endpoint.findFirst({
+      where: { id, organizationId },
+      select: { id: true },
+    });
+
+    if (!endpoint) {
+      throw new NotFoundException('Endpoint not found.');
+    }
+  }
+
+  private async findEndpointInOrganization(
+    transaction: Prisma.TransactionClient,
+    id: string,
+    organizationId: string,
+  ) {
+    const endpoint = await transaction.endpoint.findFirst({
+      where: { id, organizationId },
+      select: {
+        id: true,
+        status: true,
+        credentialRevokedAt: true,
+      },
+    });
+
+    if (!endpoint) {
+      throw new NotFoundException('Endpoint not found.');
+    }
+
+    return endpoint;
+  }
+
+  private async rejectUnsupportedNetworkAction(
+    id: string,
+    organizationId: string,
+    actorId: string,
+    action: 'isolate' | 'restore',
+  ): Promise<never> {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const endpoint = await this.findEndpointInOrganization(
+        tx,
+        id,
+        organizationId,
+      );
+      const retired =
+        endpoint.status === EndpointStatus.RETIRED ||
+        endpoint.credentialRevokedAt !== null;
+
+      await recordSecurityAuditEvent(tx, {
+        organizationId,
+        actorId,
+        actorType: 'USER',
+        eventType: retired
+          ? `ENDPOINT_${action.toUpperCase()}_REJECTED`
+          : `ENDPOINT_${action.toUpperCase()}_UNSUPPORTED`,
+        targetType: 'ENDPOINT',
+        targetId: id,
+        outcome: SecurityAuditOutcome.FAILURE,
+        details: {
+          reason: retired
+            ? 'ENDPOINT_RETIRED_OR_REVOKED'
+            : 'AGENT_NETWORK_ENFORCEMENT_UNSUPPORTED',
+          statusUnchanged: true,
+        },
+      });
+
+      return retired ? 'retired' : 'unsupported';
+    });
+
+    if (result === 'retired') {
+      throw new ConflictException(
+        'Retired or revoked endpoints cannot perform lifecycle actions.',
+      );
+    }
+
+    throw new NotImplementedException(
+      `Endpoint ${action} is unsupported: agent-side network enforcement is not implemented.`,
+    );
   }
 }

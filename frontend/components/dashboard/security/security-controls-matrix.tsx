@@ -45,6 +45,17 @@ function ControlCellBadge({
   }
 
   const rawValue = correlated.health[control.key];
+  if (rawValue === null) {
+    return (
+      <span
+        className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-400"
+        title="Collection unsupported or not available"
+      >
+        <ShieldQuestion className="h-3 w-3" />
+        <span>Unknown</span>
+      </span>
+    );
+  }
   const isStale = correlated.freshness === "STALE";
   const isPositive = control.invertMeaning ? !rawValue : rawValue;
 

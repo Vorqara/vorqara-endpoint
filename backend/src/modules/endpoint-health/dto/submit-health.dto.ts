@@ -1,4 +1,4 @@
-import { IsBoolean, IsNumber } from 'class-validator';
+import { IsBoolean, IsNumber, IsOptional } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class SubmitHealthDto {
@@ -20,23 +20,28 @@ export class SubmitHealthDto {
 
   @ApiProperty({ example: true, description: 'Whether Microsoft Defender is active' })
   @IsBoolean()
-  defenderEnabled: boolean;
+  @IsOptional()
+  defenderEnabled?: boolean;
 
   @ApiProperty({ example: true, description: 'Whether Windows Firewall is active' })
   @IsBoolean()
-  firewallEnabled: boolean;
+  @IsOptional()
+  firewallEnabled?: boolean;
 
   @ApiProperty({ example: true, description: 'Whether BitLocker disk encryption is enabled' })
   @IsBoolean()
-  bitLockerEnabled: boolean;
+  @IsOptional()
+  bitLockerEnabled?: boolean;
 
   @ApiProperty({ example: true, description: 'Whether UEFI Secure Boot is active' })
   @IsBoolean()
-  secureBootEnabled: boolean;
+  @IsOptional()
+  secureBootEnabled?: boolean;
 
   @ApiProperty({ example: true, description: 'Whether TPM 2.0 is present and enabled' })
   @IsBoolean()
-  tpmEnabled: boolean;
+  @IsOptional()
+  tpmEnabled?: boolean;
 
   @ApiProperty({ example: true, description: 'Whether Vorqara Endpoint Agent is running' })
   @IsBoolean()

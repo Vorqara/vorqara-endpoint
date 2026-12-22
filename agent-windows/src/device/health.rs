@@ -1,17 +1,11 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use sysinfo::{
-    Disks,
-    System,
-};
+use sysinfo::{Disks, System};
 
 use crate::windows::{
-    bitlocker::bitlocker_enabled,
-    defender::defender_enabled,
-    firewall::firewall_enabled,
-    secure_boot::secure_boot_enabled,
-    tpm::tpm_enabled,
+    bitlocker::bitlocker_enabled, defender::defender_enabled, firewall::firewall_enabled,
+    secure_boot::secure_boot_enabled, tpm::tpm_enabled,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,16 +19,16 @@ pub struct SystemHealth {
 
     pub uptime_seconds: u64,
 
-    pub defender_enabled: bool,
+    pub defender_enabled: Option<bool>,
 
-    pub firewall_enabled: bool,
+    pub firewall_enabled: Option<bool>,
 
     #[serde(rename = "bitLockerEnabled")]
-    pub bitlocker_enabled: bool,
+    pub bitlocker_enabled: Option<bool>,
 
-    pub secure_boot_enabled: bool,
+    pub secure_boot_enabled: Option<bool>,
 
-    pub tpm_enabled: bool,
+    pub tpm_enabled: Option<bool>,
 
     pub agent_running: bool,
 
@@ -70,8 +64,7 @@ pub fn collect_health() -> Result<SystemHealth> {
         available_space += disk.available_space();
     }
 
-    let used_space =
-        total_space.saturating_sub(available_space);
+    let used_space = total_space.saturating_sub(available_space);
 
     let disk_usage = if total_space > 0 {
         (used_space as f64 / total_space as f64) * 100.0
@@ -90,15 +83,15 @@ pub fn collect_health() -> Result<SystemHealth> {
 
         uptime_seconds,
 
-        defender_enabled: defender_enabled().unwrap_or(false),
+        defender_enabled: defender_enabled().ok(),
 
-        firewall_enabled: firewall_enabled().unwrap_or(false),
+        firewall_enabled: firewall_enabled().ok(),
 
-        bitlocker_enabled: bitlocker_enabled().unwrap_or(false),
+        bitlocker_enabled: bitlocker_enabled().ok(),
 
-        secure_boot_enabled: secure_boot_enabled().unwrap_or(false),
+        secure_boot_enabled: secure_boot_enabled().ok(),
 
-        tpm_enabled: tpm_enabled().unwrap_or(false),
+        tpm_enabled: tpm_enabled().ok(),
 
         agent_running: true,
 
@@ -106,4 +99,17 @@ pub fn collect_health() -> Result<SystemHealth> {
 
         pending_restart: false,
     })
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::collect_health;
+
+    #[test]
+    fn native_windows_health_collection_returns_typed_values() {
+        let health = collect_health().expect("native health collection should execute");
+        assert!(health.cpu_usage >= 0.0 && health.cpu_usage <= 100.0);
+        assert!(health.memory_usage >= 0.0 && health.memory_usage <= 100.0);
+        assert!(health.disk_usage >= 0.0 && health.disk_usage <= 100.0);
+    }
 }

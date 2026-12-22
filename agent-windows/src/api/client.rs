@@ -1,6 +1,8 @@
 use anyhow::Result;
-use reqwest::Client;
-use serde::{de::DeserializeOwned, Serialize};
+use reqwest::{Client, redirect::Policy};
+use serde::{Serialize, de::DeserializeOwned};
+
+use crate::config::config::normalize_api_url;
 
 #[derive(Clone)]
 pub struct ApiClient {
@@ -9,25 +11,20 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
-    pub fn new(base_url: &str) -> Self {
-        let trimmed = base_url.trim_end_matches('/');
-        let normalized = if trimmed.ends_with("/api") {
-            trimmed.to_string()
-        } else {
-            format!("{}/api", trimmed)
-        };
+    pub fn new(base_url: &str, allow_insecure_http: bool) -> Result<Self> {
+        let normalized = normalize_api_url(base_url, allow_insecure_http)?;
+        let client = Client::builder()
+            .redirect(Policy::none())
+            .https_only(!allow_insecure_http)
+            .build()?;
 
-        Self {
-            client: Client::new(),
+        Ok(Self {
+            client,
             base_url: normalized,
-        }
+        })
     }
 
-    pub async fn post<T, R>(
-        &self,
-        endpoint: &str,
-        body: &T,
-    ) -> Result<R>
+    pub async fn post<T, R>(&self, endpoint: &str, body: &T) -> Result<R>
     where
         T: Serialize,
         R: DeserializeOwned,
@@ -44,11 +41,7 @@ impl ApiClient {
         Ok(response.json::<R>().await?)
     }
 
-    pub async fn get_authorized<R>(
-        &self,
-        endpoint: &str,
-        token: &str,
-    ) -> Result<R>
+    pub async fn get_authorized<R>(&self, endpoint: &str, token: &str) -> Result<R>
     where
         R: DeserializeOwned,
     {
@@ -64,12 +57,7 @@ impl ApiClient {
         Ok(response.json::<R>().await?)
     }
 
-    pub async fn post_authorized<T, R>(
-        &self,
-        endpoint: &str,
-        token: &str,
-        body: &T,
-    ) -> Result<R>
+    pub async fn post_authorized<T, R>(&self, endpoint: &str, token: &str, body: &T) -> Result<R>
     where
         T: Serialize,
         R: DeserializeOwned,
@@ -108,11 +96,7 @@ impl ApiClient {
         Ok(())
     }
 
-    pub async fn patch_authorized_no_response(
-        &self,
-        endpoint: &str,
-        token: &str,
-    ) -> Result<()> {
+    pub async fn patch_authorized_no_response(&self, endpoint: &str, token: &str) -> Result<()> {
         let url = format!("{}{}", self.base_url, endpoint);
         self.client
             .patch(&url)
@@ -123,4 +107,21 @@ impl ApiClient {
 
         Ok(())
     }
+}
+
+pub fn is_network_error(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<reqwest::Error>()
+        .map(|request_error| request_error.is_connect() || request_error.is_timeout())
+        .unwrap_or(false)
+}
+
+pub fn is_authentication_error(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<reqwest::Error>()
+        .and_then(reqwest::Error::status)
+        .map(|status| {
+            status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN
+        })
+        .unwrap_or(false)
 }

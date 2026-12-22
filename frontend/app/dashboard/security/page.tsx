@@ -15,6 +15,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShieldQuestion,
+  Sparkles,
 } from "lucide-react";
 import {
   api,
@@ -22,6 +23,7 @@ import {
   EndpointHealth,
   HealthIntelligenceResult,
   Organization,
+  SecurityRecommendationResult,
 } from "@/lib/api";
 import { useDashboard } from "@/lib/context/dashboard-context";
 import {
@@ -60,6 +62,8 @@ function SecurityDashboardContent({
   const [hasAnalyzed, setHasAnalyzed] = useState(false);
   const [lastAnalyzedAt, setLastAnalyzedAt] = useState<string | null>(null);
   const [analysisErrors, setAnalysisErrors] = useState<string[]>([]);
+  const [aiRecommendation, setAiRecommendation] =
+    useState<SecurityRecommendationResult | null>(null);
 
   // 1. Fetch organization-scoped endpoints
   const {
@@ -187,6 +191,27 @@ function SecurityDashboardContent({
             "/health-intelligence/calculate",
             payload,
           );
+          try {
+            const aiResponse = await api.post<SecurityRecommendationResult>(
+              "/security-intelligence/recommendations",
+              {
+                ...payload,
+                defenderEnabled: payload.defenderEnabled,
+                findings: response.data.findings.map(
+                  (finding) =>
+                    `${finding.severity}: ${finding.title} — ${finding.description}`,
+                ),
+              },
+            );
+            setAiRecommendation(aiResponse.data);
+          } catch {
+            setAiRecommendation({
+              provider: "disabled",
+              recommendations: [],
+              groundedInEvidence: true,
+              warning: "AI recommendations are temporarily unavailable.",
+            });
+          }
           results.push({
             endpoint: target.endpoint,
             health: target.health,
@@ -376,6 +401,28 @@ function SecurityDashboardContent({
           >
             Retry
           </button>
+        </div>
+      )}
+
+      {aiRecommendation && (
+        <div className="rounded-xl border border-violet-500/30 bg-violet-950/20 p-4 text-xs">
+          <div className="flex items-center gap-2 font-semibold text-violet-200">
+            <Sparkles className="h-4 w-4" />
+            <span>AI-assisted recommendations</span>
+          </div>
+          {aiRecommendation.warning ? (
+            <p className="mt-2 text-slate-400">{aiRecommendation.warning}</p>
+          ) : aiRecommendation.recommendations.length > 0 ? (
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-slate-300">
+              {aiRecommendation.recommendations.map((item, index) => (
+                <li key={`${index}-${item}`}>{item}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-slate-400">
+              No provider recommendations are available.
+            </p>
+          )}
         </div>
       )}
 

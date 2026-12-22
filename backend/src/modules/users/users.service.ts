@@ -5,9 +5,15 @@ import {
 } from '@nestjs/common';
 
 import * as bcrypt from 'bcrypt';
-import { Prisma, User } from '@prisma/client';
+import {
+  Prisma,
+  RoleType,
+  SecurityAuditOutcome,
+  User,
+} from '@prisma/client';
 
 import { PrismaService } from '../../database/prisma.service';
+import { recordSecurityAuditEvent } from '../security-audit/security-audit.service';
 
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -28,7 +34,7 @@ export class UsersService {
     return safeUser;
   }
 
-  async create(createUserDto: CreateUserDto) {
+  async create(createUserDto: CreateUserDto, actorId?: string) {
     const existingUser =
       await this.prisma.user.findUnique({
         where: {
@@ -48,17 +54,28 @@ export class UsersService {
         12,
       );
 
-    const user = await this.prisma.user.create({
-      data: {
-        firstName: createUserDto.firstName,
-        lastName: createUserDto.lastName,
-        email: createUserDto.email,
-        phone: createUserDto.phone,
-        passwordHash,
-      },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          firstName: createUserDto.firstName,
+          lastName: createUserDto.lastName,
+          email: createUserDto.email,
+          phone: createUserDto.phone,
+          passwordHash,
+        },
+      });
 
-    return this.sanitizeUser(user);
+      await recordSecurityAuditEvent(tx, {
+        actorId,
+        actorType: actorId ? 'USER' : 'SYSTEM',
+        eventType: 'USER_CREATED',
+        targetType: 'USER',
+        targetId: user.id,
+        outcome: SecurityAuditOutcome.SUCCESS,
+      });
+
+      return this.sanitizeUser(user);
+    });
   }
 
   async findAll() {
@@ -98,7 +115,7 @@ export class UsersService {
       },
     });
 
-    if (!user || user.deletedAt) {
+    if (!user || user.deletedAt || !user.isActive) {
       return null;
     }
 
@@ -117,9 +134,8 @@ export class UsersService {
   async update(
     id: string,
     dto: UpdateUserDto,
+    actorId: string,
   ) {
-    await this.findOne(id);
-
     const { password, ...rest } = dto;
     const updateData: Prisma.UserUpdateInput = { ...rest };
 
@@ -127,29 +143,58 @@ export class UsersService {
       updateData.passwordHash = await bcrypt.hash(password, 12);
     }
 
-    const updatedUser = await this.prisma.user.update({
-      where: {
-        id,
-      },
-      data: updateData,
-    });
+    return this.prisma.$transaction(async (tx) => {
+      const existingUser = await tx.user.findUnique({
+        where: { id },
+        select: { id: true, deletedAt: true },
+      });
+      if (!existingUser || existingUser.deletedAt) {
+        throw new NotFoundException('User not found.');
+      }
 
-    return this.sanitizeUser(updatedUser);
+      const updatedUser = await tx.user.update({
+        where: { id },
+        data: updateData,
+      });
+      await recordSecurityAuditEvent(tx, {
+        actorId,
+        actorType: 'USER',
+        eventType: 'USER_UPDATED',
+        targetType: 'USER',
+        targetId: id,
+        outcome: SecurityAuditOutcome.SUCCESS,
+        details: { fields: Object.keys(dto) },
+      });
+
+      return this.sanitizeUser(updatedUser);
+    });
   }
 
-  async remove(id: string) {
-    await this.findOne(id);
+  async remove(id: string, actorId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const existingUser = await tx.user.findUnique({
+        where: { id },
+        select: { id: true, deletedAt: true },
+      });
+      if (!existingUser || existingUser.deletedAt) {
+        throw new NotFoundException('User not found.');
+      }
 
-    const deletedUser = await this.prisma.user.update({
-      where: {
-        id,
-      },
-      data: {
-        deletedAt: new Date(),
-      },
+      const deletedUser = await tx.user.update({
+        where: { id },
+        data: { deletedAt: new Date() },
+      });
+      await recordSecurityAuditEvent(tx, {
+        actorId,
+        actorType: 'USER',
+        eventType: 'USER_DELETED',
+        targetType: 'USER',
+        targetId: id,
+        outcome: SecurityAuditOutcome.SUCCESS,
+      });
+
+      return this.sanitizeUser(deletedUser);
     });
-
-    return this.sanitizeUser(deletedUser);
   }
 
   /**
@@ -176,7 +221,7 @@ export class UsersService {
         },
       });
 
-    if (!user) {
+    if (!user || user.deletedAt || !user.isActive) {
       return [];
     }
 
@@ -198,6 +243,7 @@ export class UsersService {
       await this.prisma.role.findFirst({
         where: {
           name: user.role,
+          type: RoleType.SYSTEM,
         },
       });
 

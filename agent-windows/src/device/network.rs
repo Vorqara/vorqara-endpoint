@@ -6,8 +6,5 @@ pub fn ip_address() -> Option<String> {
 }
 
 pub fn mac_address() -> Option<String> {
-    get_mac_address()
-        .ok()
-        .flatten()
-        .map(|mac| mac.to_string())
+    get_mac_address().ok().flatten().map(|mac| mac.to_string())
 }

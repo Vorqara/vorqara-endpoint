@@ -8,6 +8,7 @@ import { PrismaService } from '../../database/prisma.service';
 describe('UsersService (Security & Sanitization)', () => {
   let service: UsersService;
   let prisma: {
+    $transaction: jest.Mock;
     user: {
       findUnique: jest.Mock;
       findFirst: jest.Mock;
@@ -23,6 +24,9 @@ describe('UsersService (Security & Sanitization)', () => {
     };
     permission: {
       findMany: jest.Mock;
+    };
+    securityAuditEvent: {
+      create: jest.Mock;
     };
   };
 
@@ -45,6 +49,7 @@ describe('UsersService (Security & Sanitization)', () => {
 
   beforeEach(async () => {
     prisma = {
+      $transaction: jest.fn(),
       user: {
         findUnique: jest.fn(),
         findFirst: jest.fn(),
@@ -61,7 +66,11 @@ describe('UsersService (Security & Sanitization)', () => {
       permission: {
         findMany: jest.fn(),
       },
+      securityAuditEvent: {
+        create: jest.fn().mockResolvedValue({ id: 'audit-1' }),
+      },
     };
+    prisma.$transaction.mockImplementation((callback) => callback(prisma));
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -93,11 +102,14 @@ describe('UsersService (Security & Sanitization)', () => {
         lastName: 'Security',
         email: 'alice@vorqara.com',
         password: 'SecurePassword123!',
-      });
+      }, 'admin-1');
 
       expect((result as any).passwordHash).toBeUndefined();
       expect(result.email).toBe('alice@vorqara.com');
       expect(prisma.user.create).toHaveBeenCalled();
+      const auditData = prisma.securityAuditEvent.create.mock.calls[0][0].data;
+      expect(JSON.stringify(auditData)).not.toContain('SecurePassword123!');
+      expect(auditData).not.toHaveProperty('passwordHash');
     });
 
     it('findAll should return users without passwordHash', async () => {
@@ -121,7 +133,25 @@ describe('UsersService (Security & Sanitization)', () => {
 
       const user = await service.findById('user-uuid-1');
       expect((user as any).passwordHash).toBeUndefined();
-      expect(user.id).toBe('user-uuid-1');
+      expect(user?.id).toBe('user-uuid-1');
+    });
+
+    it('findById rejects inactive users for authenticated-session validation', async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        ...rawUser,
+        isActive: false,
+      });
+
+      await expect(service.findById('user-uuid-1')).resolves.toBeNull();
+    });
+
+    it('findById rejects deleted users for authenticated-session validation', async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        ...rawUser,
+        deletedAt: new Date(),
+      });
+
+      await expect(service.findById('user-uuid-1')).resolves.toBeNull();
     });
 
     it('remove should soft-delete and return user without passwordHash', async () => {
@@ -131,7 +161,7 @@ describe('UsersService (Security & Sanitization)', () => {
         deletedAt: new Date(),
       });
 
-      const user = await service.remove('user-uuid-1');
+      const user = await service.remove('user-uuid-1', 'admin-1');
       expect((user as any).passwordHash).toBeUndefined();
       expect(prisma.user.update).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -156,7 +186,7 @@ describe('UsersService (Security & Sanitization)', () => {
       const updated = await service.update('user-uuid-1', {
         password: 'NewStrongPassword456!',
         firstName: 'Alicia',
-      });
+      }, 'admin-1');
 
       expect((updated as any).passwordHash).toBeUndefined();
       expect(updated.firstName).toBe('Alicia');

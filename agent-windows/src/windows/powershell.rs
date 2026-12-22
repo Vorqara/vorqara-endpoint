@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 use std::process::Command;
 
@@ -15,16 +15,10 @@ pub fn execute(script: &str) -> Result<String> {
         .output()?;
 
     if !output.status.success() {
-        let error =
-            String::from_utf8_lossy(&output.stderr)
-                .to_string();
+        let error = String::from_utf8_lossy(&output.stderr).to_string();
 
         return Err(anyhow!(error));
     }
 
-    Ok(
-        String::from_utf8_lossy(&output.stdout)
-            .trim()
-            .to_string(),
-    )
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }

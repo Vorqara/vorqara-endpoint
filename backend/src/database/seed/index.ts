@@ -2,7 +2,8 @@ import { PrismaClient } from '@prisma/client';
 
 import { permissions } from './permissions';
 import { roles } from './roles';
-import { superAdmin } from './super-admin';
+import { getInitialAdminConfiguration } from './super-admin';
+import { seedSuperAdmin } from './super-admin.seed';
 
 import { seedRolePermissions } from './role-permissions';
 
@@ -52,30 +53,16 @@ async function seedRoles() {
   console.log('✅ Roles seeded.');
 }
 
-async function seedSuperAdmin() {
-  console.log('🌱 Seeding SUPER_ADMIN...');
-
-  const admin = await superAdmin();
-
-  await prisma.user.upsert({
-    where: {
-      email: admin.email,
-    },
-    update: {},
-    create: admin,
-  });
-
-  console.log('✅ SUPER_ADMIN seeded.');
-}
-
 async function main() {
+  getInitialAdminConfiguration();
+
   console.log('🚀 Starting Vorqara seed...');
 
   await seedPermissions();
 
   await seedRoles();
 
-  await seedSuperAdmin();
+  await seedSuperAdmin(prisma);
 
   await seedRolePermissions(prisma);
 

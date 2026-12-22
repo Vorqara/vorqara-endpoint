@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
-import { UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 
 import { AuthService } from './auth.service';
@@ -60,27 +60,10 @@ describe('AuthService (Security & Password Exclusion)', () => {
     authService = module.get<AuthService>(AuthService);
   });
 
-  it('register should return accessToken and user without passwordHash', async () => {
-    const safeUser = {
-      id: 'user-1',
-      firstName: 'Bob',
-      lastName: 'Admin',
-      email: 'bob@vorqara.com',
-      role: 'ORG_ADMIN',
-    };
-    usersService.create.mockResolvedValue(safeUser);
-
-    const result = await authService.register({
-      firstName: 'Bob',
-      lastName: 'Admin',
-      email: 'bob@vorqara.com',
-      password: rawPassword,
-    });
-
-    expect(result.accessToken).toBe('mock-jwt-token');
-    expect(result.user).toBeDefined();
-    expect((result.user as any).passwordHash).toBeUndefined();
-    expect(result.user.email).toBe('bob@vorqara.com');
+  it('rejects public registration without creating a user or issuing a token', async () => {
+    await expect(authService.register()).rejects.toThrow(ForbiddenException);
+    expect(usersService.create).not.toHaveBeenCalled();
+    expect(jwtService.signAsync).not.toHaveBeenCalled();
   });
 
   it('login should succeed with valid credentials and return user without passwordHash', async () => {
@@ -91,6 +74,7 @@ describe('AuthService (Security & Password Exclusion)', () => {
       email: 'bob@vorqara.com',
       passwordHash: validPasswordHash,
       role: 'ORG_ADMIN',
+      isActive: true,
     };
     usersService.findByEmail.mockResolvedValue(userWithHash);
 
@@ -110,6 +94,7 @@ describe('AuthService (Security & Password Exclusion)', () => {
       email: 'bob@vorqara.com',
       passwordHash: validPasswordHash,
       role: 'ORG_ADMIN',
+      isActive: true,
     };
     usersService.findByEmail.mockResolvedValue(userWithHash);
 
@@ -119,6 +104,36 @@ describe('AuthService (Security & Password Exclusion)', () => {
         password: 'WrongPassword!',
       }),
     ).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('rejects inactive users with the same generic login failure', async () => {
+    usersService.findByEmail.mockResolvedValue({
+      id: 'user-1',
+      email: 'bob@vorqara.com',
+      passwordHash: validPasswordHash,
+      role: 'ORG_ADMIN',
+      isActive: false,
+    });
+
+    await expect(
+      authService.login({
+        email: 'bob@vorqara.com',
+        password: rawPassword,
+      }),
+    ).rejects.toThrow(new UnauthorizedException('Invalid email or password.'));
+    expect(jwtService.signAsync).not.toHaveBeenCalled();
+  });
+
+  it('uses the same generic login failure for unknown accounts', async () => {
+    usersService.findByEmail.mockResolvedValue(null);
+
+    await expect(
+      authService.login({
+        email: 'unknown@example.test',
+        password: rawPassword,
+      }),
+    ).rejects.toThrow(new UnauthorizedException('Invalid email or password.'));
+    expect(jwtService.signAsync).not.toHaveBeenCalled();
   });
 
   it('getProfile should return user without passwordHash', async () => {

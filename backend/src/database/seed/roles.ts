@@ -38,6 +38,8 @@ export const roles = [
       'endpoint:isolate',
       'endpoint:scan',
       'endpoint:restore',
+
+      'security-audit:read',
     ],
   },
 
@@ -62,6 +64,8 @@ export const roles = [
       'endpoint:isolate',
       'endpoint:scan',
       'endpoint:restore',
+
+      'security-audit:read',
     ],
   },
 
@@ -112,6 +116,8 @@ export const roles = [
       'alerts:read',
 
       'reports:read',
+
+      'security-audit:read',
     ],
   },
 

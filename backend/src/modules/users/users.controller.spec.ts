@@ -3,6 +3,8 @@ import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { ROLES_KEY } from '../../common/decorators/roles.decorator';
 import { PERMISSIONS } from '../permissions/constants/permissions.constants';
 import { PERMISSIONS_KEY } from '../../common/decorators/permissions.decorator';
 
@@ -32,7 +34,9 @@ describe('UsersController (Permissions and Security)', () => {
     const guards = Reflect.getMetadata('__guards__', UsersController);
     expect(guards).toBeDefined();
     expect(guards).toContain(JwtAuthGuard);
+    expect(guards).toContain(RolesGuard);
     expect(guards).toContain(PermissionsGuard);
+    expect(reflector.get<string[]>(ROLES_KEY, UsersController)).toContain('SUPER_ADMIN');
   });
 
   it('create should require users:create permission (colon notation)', () => {

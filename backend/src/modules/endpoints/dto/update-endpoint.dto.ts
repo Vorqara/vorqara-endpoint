@@ -1,7 +1,7 @@
-import { PartialType } from '@nestjs/swagger';
+import { OmitType, PartialType } from '@nestjs/swagger';
 
 import { CreateEndpointDto } from './create-endpoint.dto';
 
 export class UpdateEndpointDto extends PartialType(
-  CreateEndpointDto,
+  OmitType(CreateEndpointDto, ['status'] as const),
 ) {}

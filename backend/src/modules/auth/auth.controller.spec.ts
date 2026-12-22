@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { ForbiddenException } from '@nestjs/common';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 
@@ -34,18 +35,15 @@ describe('AuthController', () => {
     expect(controller).toBeDefined();
   });
 
-  it('register should delegate to authService.register', async () => {
-    const dto = {
-      firstName: 'John',
-      lastName: 'Doe',
-      email: 'john@vorqara.com',
-      password: 'Password123!',
-    };
-    authService.register.mockResolvedValue({ accessToken: 'jwt', user: {} });
+  it('rejects public registration requests', async () => {
+    authService.register.mockRejectedValue(
+      new ForbiddenException('Public registration is disabled.'),
+    );
 
-    const result = await controller.register(dto);
-    expect(authService.register).toHaveBeenCalledWith(dto);
-    expect(result.accessToken).toBe('jwt');
+    await expect(
+      controller.register(),
+    ).rejects.toThrow(ForbiddenException);
+    expect(authService.register).toHaveBeenCalledWith();
   });
 
   it('login should delegate to authService.login', async () => {

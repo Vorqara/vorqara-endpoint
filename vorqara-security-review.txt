@@ -1,0 +1,1819 @@
+VORQARA ENDPOINT - SECURITY REVIEW
+
+
+========== backend\src\common\guards\tenant.guard.ts ==========
+import {
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common';
+import { PrismaService } from '../../database/prisma.service';
+
+@Injectable()
+export class TenantGuard implements CanActivate {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const request = context.switchToHttp().getRequest();
+    const user = request.user;
+
+    if (!user) {
+      throw new ForbiddenException('User not authenticated.');
+    }
+
+    // Platform Super Admin bypasses organization-specific membership checks
+    if (user.role === 'SUPER_ADMIN') {
+      return true;
+    }
+
+    const organizationId =
+      request.headers['x-organization-id'] ||
+      request.params?.orgId ||
+      request.query?.organizationId;
+
+    if (!organizationId) {
+      return true;
+    }
+
+    const membership = await this.prisma.organizationMember.findFirst({
+      where: {
+        userId: user.id,
+        organizationId: String(organizationId),
+      },
+    });
+
+    if (!membership) {
+      throw new ForbiddenException(
+        'Access denied: You are not a member of the requested organization.',
+      );
+    }
+
+    request.organizationMember = membership;
+    request.organizationId = organizationId;
+
+    return true;
+  }
+}
+
+
+========== backend\src\common\guards\agent-jwt.guard.ts ==========
+import { Injectable } from '@nestjs/common';
+import { AuthGuard } from '@nestjs/passport';
+
+@Injectable()
+export class AgentJwtGuard extends AuthGuard('agent-jwt') {}
+
+
+========== backend\src\common\guards\jwt-auth.guard.ts ==========
+import {
+  ExecutionContext,
+  Injectable,
+} from '@nestjs/common';
+
+import { Reflector } from '@nestjs/core';
+import { AuthGuard } from '@nestjs/passport';
+
+import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
+
+@Injectable()
+export class JwtAuthGuard extends AuthGuard('jwt') {
+  constructor(
+    private readonly reflector: Reflector,
+  ) {
+    super();
+  }
+
+  canActivate(context: ExecutionContext) {
+    const isPublic =
+      this.reflector.getAllAndOverride<boolean>(
+        IS_PUBLIC_KEY,
+        [
+          context.getHandler(),
+          context.getClass(),
+        ],
+      );
+
+    if (isPublic) {
+      return true;
+    }
+
+    return super.canActivate(context);
+  }
+}
+
+
+========== backend\src\common\guards\permissions.guard.ts ==========
+import {
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common';
+
+import { Reflector } from '@nestjs/core';
+
+import { PERMISSIONS_KEY } from '../decorators/permissions.decorator';
+
+@Injectable()
+export class PermissionsGuard implements CanActivate {
+  constructor(
+    private readonly reflector: Reflector,
+  ) {}
+
+  canActivate(context: ExecutionContext): boolean {
+    const requiredPermissions =
+      this.reflector.getAllAndOverride<string[]>(
+        PERMISSIONS_KEY,
+        [
+          context.getHandler(),
+          context.getClass(),
+        ],
+      );
+
+    // No permissions required
+    if (
+      !requiredPermissions ||
+      requiredPermissions.length === 0
+    ) {
+      return true;
+    }
+
+    const request = context
+      .switchToHttp()
+      .getRequest();
+
+    const user = request.user;
+
+    if (!user) {
+      throw new ForbiddenException(
+        'User not authenticated.',
+      );
+    }
+
+    const userPermissions =
+      user.permissions ?? [];
+
+    const hasPermission =
+      requiredPermissions.every((permission) =>
+        userPermissions.includes(permission),
+      );
+
+    if (!hasPermission) {
+      throw new ForbiddenException(
+        'Insufficient permissions.',
+      );
+    }
+
+    return true;
+  }
+}
+
+
+========== backend\src\modules\agent-auth\agent-auth.service.ts ==========
+import { Injectable, UnauthorizedException, Logger } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import * as crypto from 'crypto';
+import * as bcrypt from 'bcrypt';
+import { EndpointStatus } from '@prisma/client';
+
+import { PrismaService } from '../../database/prisma.service';
+import { AgentLoginDto } from './dto/agent-login.dto';
+
+@Injectable()
+export class AgentAuthService {
+  private readonly logger = new Logger(AgentAuthService.name);
+
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  async login(dto: AgentLoginDto) {
+    // Mode A: Per-Device Secret Authentication (Primary & Recommended)
+    if (dto.endpointId && dto.deviceSecret) {
+      const endpoint = await this.prisma.endpoint.findUnique({
+        where: { id: dto.endpointId },
+      });
+
+      if (!endpoint) {
+        throw new UnauthorizedException('Endpoint not registered.');
+      }
+
+      if (
+        endpoint.status === EndpointStatus.RETIRED ||
+        endpoint.credentialRevokedAt
+      ) {
+        this.logger.warn(`Rejected login attempt for revoked endpoint: ${dto.endpointId}`);
+        throw new UnauthorizedException('Endpoint credentials revoked.');
+      }
+
+      if (!endpoint.deviceSecretHash) {
+        throw new UnauthorizedException('Device credential not configured. Re-enrollment required.');
+      }
+
+      const isValid = await bcrypt.compare(dto.deviceSecret, endpoint.deviceSecretHash);
+      if (!isValid) {
+        this.logger.warn(`Invalid device secret for endpoint: ${dto.endpointId}`);
+        throw new UnauthorizedException('Invalid device credentials.');
+      }
+
+      // Update last seen
+      await this.prisma.endpoint.update({
+        where: { id: endpoint.id },
+        data: {
+          lastSeenAt: new Date(),
+          status:
+            endpoint.status === EndpointStatus.OFFLINE
+              ? EndpointStatus.ONLINE
+              : endpoint.status,
+        },
+      });
+
+      const payload = {
+        sub: endpoint.id,
+        organizationId: endpoint.organizationId,
+        type: 'agent',
+        hostname: endpoint.hostname,
+        operatingSystem: endpoint.operatingSystem,
+        agentVersion: dto.agentVersion || endpoint.agentVersion,
+      };
+
+      const accessToken = await this.jwtService.signAsync(payload);
+
+      return {
+        accessToken,
+        tokenType: 'Bearer',
+        expiresIn: '30d',
+      };
+    }
+
+    // Mode B: Legacy Beta Transition (Deprecated Global Registration Key)
+    if (dto.registrationKey) {
+      const expectedRegistrationKey =
+        process.env.AGENT_REGISTRATION_KEY || 'vorqara-agent-dev';
+
+      if (dto.registrationKey !== expectedRegistrationKey) {
+        throw new UnauthorizedException('Invalid registration key');
+      }
+
+      const payload = {
+        type: 'agent',
+        hostname: dto.hostname,
+        operatingSystem: dto.operatingSystem,
+        agentVersion: dto.agentVersion,
+      };
+
+      const accessToken = await this.jwtService.signAsync(payload);
+
+      return {
+        accessToken,
+        tokenType: 'Bearer',
+        expiresIn: '30d',
+      };
+    }
+
+    throw new UnauthorizedException(
+      'Authentication credentials required: provide endpointId + deviceSecret (or legacy registrationKey).',
+    );
+  }
+
+  async rotateSecret(endpointId: string, currentDeviceSecret: string) {
+    const endpoint = await this.prisma.endpoint.findUnique({
+      where: { id: endpointId },
+    });
+
+    if (!endpoint) {
+      throw new UnauthorizedException('Endpoint not registered.');
+    }
+
+    if (
+      endpoint.status === EndpointStatus.RETIRED ||
+      endpoint.credentialRevokedAt
+    ) {
+      throw new UnauthorizedException('Endpoint credentials revoked.');
+    }
+
+    if (!endpoint.deviceSecretHash) {
+      throw new UnauthorizedException('Device credential not configured.');
+    }
+
+    const isValid = await bcrypt.compare(currentDeviceSecret, endpoint.deviceSecretHash);
+    if (!isValid) {
+      throw new UnauthorizedException('Invalid current device credentials.');
+    }
+
+    const newRawSecret = `vorq_devsec_${crypto.randomBytes(32).toString('hex')}`;
+    const newHash = await bcrypt.hash(newRawSecret, 12);
+
+    await this.prisma.endpoint.update({
+      where: { id: endpoint.id },
+      data: {
+        deviceSecretHash: newHash,
+        credentialIssuedAt: new Date(),
+      },
+    });
+
+    this.logger.log(`Device secret rotated successfully for endpoint: ${endpointId}`);
+
+    return {
+      endpointId: endpoint.id,
+      deviceSecret: newRawSecret, // RETURNED ONLY ONCE
+    };
+  }
+}
+
+
+========== backend\src\modules\agent-auth\agent-auth.controller.ts ==========
+import { Body, Controller, Post, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+
+import { AgentAuthService } from './agent-auth.service';
+import { AgentLoginDto } from './dto/agent-login.dto';
+import { RotateSecretDto } from './dto/rotate-secret.dto';
+import { AgentJwtGuard } from '../../common/guards/agent-jwt.guard';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+
+@ApiTags('Agent Authentication')
+@Controller('agent-auth')
+export class AgentAuthController {
+  constructor(
+    private readonly agentAuthService: AgentAuthService,
+  ) {}
+
+  @Post('login')
+  @ApiOperation({
+    summary: 'Authenticate endpoint agent',
+  })
+  login(
+    @Body()
+    dto: AgentLoginDto,
+  ) {
+    return this.agentAuthService.login(dto);
+  }
+
+  @Post('rotate-secret')
+  @ApiBearerAuth()
+  @UseGuards(AgentJwtGuard)
+  @ApiOperation({
+    summary: 'Rotate endpoint device secret (Agent)',
+  })
+  rotateSecret(
+    @CurrentUser() agent: any,
+    @Body() dto: RotateSecretDto,
+  ) {
+    return this.agentAuthService.rotateSecret(
+      agent.sub,
+      dto.currentDeviceSecret,
+    );
+  }
+}
+
+
+========== backend\src\modules\permissions\constants\permissions.constants.ts ==========
+export const PERMISSIONS = {
+  DASHBOARD_READ: 'dashboard:read',
+
+  USERS_CREATE: 'users:create',
+  USERS_READ: 'users:read',
+  USERS_UPDATE: 'users:update',
+  USERS_DELETE: 'users:delete',
+
+  ORGANIZATIONS_CREATE: 'organizations:create',
+  ORGANIZATIONS_READ: 'organizations:read',
+  ORGANIZATIONS_UPDATE: 'organizations:update',
+  ORGANIZATIONS_DELETE: 'organizations:delete',
+
+  DEVICES_CREATE: 'devices:create',
+  DEVICES_READ: 'devices:read',
+  DEVICES_UPDATE: 'devices:update',
+  DEVICES_DELETE: 'devices:delete',
+
+  POLICIES_CREATE: 'policies:create',
+  POLICIES_READ: 'policies:read',
+  POLICIES_UPDATE: 'policies:update',
+  POLICIES_DELETE: 'policies:delete',
+
+  ALERTS_READ: 'alerts:read',
+  ALERTS_UPDATE: 'alerts:update',
+  ALERTS_DELETE: 'alerts:delete',
+
+  REPORTS_READ: 'reports:read',
+  REPORTS_EXPORT: 'reports:export',
+
+  ENDPOINT_SCAN: 'endpoint:scan',
+  ENDPOINT_ISOLATE: 'endpoint:isolate',
+  ENDPOINT_RESTORE: 'endpoint:restore',
+
+  ROLES_CREATE: 'roles:create',
+  ROLES_READ: 'roles:read',
+  ROLES_UPDATE: 'roles:update',
+  ROLES_DELETE: 'roles:delete',
+
+  PERMISSIONS_CREATE: 'permissions:create',
+  PERMISSIONS_READ: 'permissions:read',
+  PERMISSIONS_UPDATE: 'permissions:update',
+  PERMISSIONS_DELETE: 'permissions:delete',
+} as const;
+
+export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
+
+
+========== backend\src\modules\users\users.service.ts ==========
+import {
+  Injectable,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
+
+import * as bcrypt from 'bcrypt';
+import { Prisma, User } from '@prisma/client';
+
+import { PrismaService } from '../../database/prisma.service';
+
+import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateUserDto } from './dto/update-user.dto';
+
+export type SafeUser = Omit<User, 'passwordHash'>;
+
+@Injectable()
+export class UsersService {
+  constructor(
+    private readonly prisma: PrismaService,
+  ) {}
+
+  public sanitizeUser<T extends { passwordHash?: string }>(
+    user: T,
+  ): Omit<T, 'passwordHash'> {
+    if (!user) return user;
+    const { passwordHash: _, ...safeUser } = user;
+    return safeUser;
+  }
+
+  async create(createUserDto: CreateUserDto) {
+    const existingUser =
+      await this.prisma.user.findUnique({
+        where: {
+          email: createUserDto.email,
+        },
+      });
+
+    if (existingUser) {
+      throw new ConflictException(
+        'Email already exists.',
+      );
+    }
+
+    const passwordHash =
+      await bcrypt.hash(
+        createUserDto.password,
+        12,
+      );
+
+    const user = await this.prisma.user.create({
+      data: {
+        firstName: createUserDto.firstName,
+        lastName: createUserDto.lastName,
+        email: createUserDto.email,
+        phone: createUserDto.phone,
+        passwordHash,
+      },
+    });
+
+    return this.sanitizeUser(user);
+  }
+
+  async findAll() {
+    const users = await this.prisma.user.findMany({
+      where: {
+        deletedAt: null,
+      },
+      orderBy: {
+        createdAt: 'desc',
+      },
+    });
+
+    return users.map((user) => this.sanitizeUser(user));
+  }
+
+  async findOne(id: string) {
+    const user =
+      await this.prisma.user.findUnique({
+        where: {
+          id,
+        },
+      });
+
+    if (!user || user.deletedAt) {
+      throw new NotFoundException(
+        'User not found.',
+      );
+    }
+
+    return this.sanitizeUser(user);
+  }
+
+  async findById(id: string) {
+    const user = await this.prisma.user.findUnique({
+      where: {
+        id,
+      },
+    });
+
+    if (!user || user.deletedAt) {
+      return null;
+    }
+
+    return this.sanitizeUser(user);
+  }
+
+  async findByEmail(email: string) {
+    return this.prisma.user.findFirst({
+      where: {
+        email,
+        deletedAt: null,
+      },
+    });
+  }
+
+  async update(
+    id: string,
+    dto: UpdateUserDto,
+  ) {
+    await this.findOne(id);
+
+    const { password, ...rest } = dto;
+    const updateData: Prisma.UserUpdateInput = { ...rest };
+
+    if (password) {
+      updateData.passwordHash = await bcrypt.hash(password, 12);
+    }
+
+    const updatedUser = await this.prisma.user.update({
+      where: {
+        id,
+      },
+      data: updateData,
+    });
+
+    return this.sanitizeUser(updatedUser);
+  }
+
+  async remove(id: string) {
+    await this.findOne(id);
+
+    const deletedUser = await this.prisma.user.update({
+      where: {
+        id,
+      },
+      data: {
+        deletedAt: new Date(),
+      },
+    });
+
+    return this.sanitizeUser(deletedUser);
+  }
+
+  /**
+   * Loads every permission belonging to
+   * the user's current role.
+   *
+   * Beta Architecture:
+   *
+   * User.role
+   *      ↓
+   * Role
+   *      ↓
+   * RolePermission
+   *      ↓
+   * Permission
+   */
+  async getUserPermissions(
+    userId: string,
+  ): Promise<string[]> {
+    const user =
+      await this.prisma.user.findUnique({
+        where: {
+          id: userId,
+        },
+      });
+
+    if (!user) {
+      return [];
+    }
+
+    // SUPER_ADMIN bypass
+    if (user.role === 'SUPER_ADMIN') {
+      const permissions =
+        await this.prisma.permission.findMany({
+          orderBy: {
+            name: 'asc',
+          },
+        });
+
+      return permissions.map(
+        (permission) => permission.name,
+      );
+    }
+
+    const role =
+      await this.prisma.role.findFirst({
+        where: {
+          name: user.role,
+        },
+      });
+
+    if (!role) {
+      return [];
+    }
+
+    const rolePermissions =
+      await this.prisma.rolePermission.findMany({
+        where: {
+          roleId: role.id,
+        },
+        include: {
+          permission: true,
+        },
+      });
+
+    return rolePermissions.map(
+      (rp) => rp.permission.name,
+    );
+  }
+}
+
+
+========== backend\src\modules\endpoint-commands\dto\queue-command.dto.ts ==========
+import { IsEnum, IsObject, IsOptional } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
+
+export enum AllowedEndpointCommand {
+  GET_SYSTEM_INFO = 'GET_SYSTEM_INFO',
+  PROCESS_LIST = 'process.list',
+  ENDPOINT_SCAN = 'endpoint:scan',
+  ENDPOINT_ISOLATE = 'endpoint:isolate',
+  ENDPOINT_RESTORE = 'endpoint:restore',
+}
+
+export class QueueCommandDto {
+  @ApiProperty({
+    enum: AllowedEndpointCommand,
+    example: AllowedEndpointCommand.GET_SYSTEM_INFO,
+    description: 'Restricted whitelisted command to execute on the endpoint',
+  })
+  @IsEnum(AllowedEndpointCommand, {
+    message:
+      'Command must be one of: GET_SYSTEM_INFO, process.list, endpoint:scan, endpoint:isolate, endpoint:restore',
+  })
+  command: AllowedEndpointCommand;
+
+  @ApiProperty({
+    required: false,
+    example: {},
+    description: 'Optional structured payload for the command',
+  })
+  @IsOptional()
+  @IsObject()
+  payload?: Record<string, any>;
+}
+
+
+========== backend\src\modules\endpoints\dto\create-endpoint.dto.ts ==========
+import {
+  IsEnum,
+  IsIP,
+  IsMACAddress,
+  IsOptional,
+  IsString,
+} from 'class-validator';
+
+import { ApiProperty } from '@nestjs/swagger';
+
+import {
+  EndpointStatus,
+  OperatingSystem,
+} from '@prisma/client';
+
+export class CreateEndpointDto {
+  @ApiProperty({
+    example: 'WIN-8A1B2C3D',
+  })
+  @IsString()
+  hostname: string;
+
+  @ApiProperty({
+    example: 'Stephen Laptop',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  deviceName?: string;
+
+  @ApiProperty({
+    enum: OperatingSystem,
+    example: OperatingSystem.WINDOWS,
+  })
+  @IsEnum(OperatingSystem)
+  operatingSystem: OperatingSystem;
+
+  @ApiProperty({
+    example: 'Windows 11 Pro 24H2',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  osVersion?: string;
+
+  @ApiProperty({
+    example: '1.0.0',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  agentVersion?: string;
+
+  @ApiProperty({
+    example: 'ABC123XYZ987',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  serialNumber?: string;
+
+  @ApiProperty({
+    example: '192.168.1.10',
+    required: false,
+  })
+  @IsOptional()
+  @IsIP()
+  ipAddress?: string;
+
+  @ApiProperty({
+    example: '00:1A:2B:3C:4D:5E',
+    required: false,
+  })
+  @IsOptional()
+  @IsMACAddress()
+  macAddress?: string;
+
+  @ApiProperty({
+    example: 'Stephen',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  username?: string;
+
+  @ApiProperty({
+    enum: EndpointStatus,
+    required: false,
+    example: EndpointStatus.ONLINE,
+  })
+  @IsOptional()
+  @IsEnum(EndpointStatus)
+  status?: EndpointStatus;
+}
+
+
+========== backend\src\modules\endpoint-health\dto\submit-health.dto.ts ==========
+import { IsBoolean, IsNumber } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
+
+export class SubmitHealthDto {
+  @ApiProperty({ example: 45.5, description: 'Current CPU utilization percentage' })
+  @IsNumber()
+  cpuUsage: number;
+
+  @ApiProperty({ example: 62.1, description: 'Current Memory utilization percentage' })
+  @IsNumber()
+  memoryUsage: number;
+
+  @ApiProperty({ example: 78.4, description: 'Current Disk utilization percentage' })
+  @IsNumber()
+  diskUsage: number;
+
+  @ApiProperty({ example: 86400, description: 'Endpoint uptime in seconds' })
+  @IsNumber()
+  uptimeSeconds: number;
+
+  @ApiProperty({ example: true, description: 'Whether Microsoft Defender is active' })
+  @IsBoolean()
+  defenderEnabled: boolean;
+
+  @ApiProperty({ example: true, description: 'Whether Windows Firewall is active' })
+  @IsBoolean()
+  firewallEnabled: boolean;
+
+  @ApiProperty({ example: true, description: 'Whether BitLocker disk encryption is enabled' })
+  @IsBoolean()
+  bitLockerEnabled: boolean;
+
+  @ApiProperty({ example: true, description: 'Whether UEFI Secure Boot is active' })
+  @IsBoolean()
+  secureBootEnabled: boolean;
+
+  @ApiProperty({ example: true, description: 'Whether TPM 2.0 is present and enabled' })
+  @IsBoolean()
+  tpmEnabled: boolean;
+
+  @ApiProperty({ example: true, description: 'Whether Vorqara Endpoint Agent is running' })
+  @IsBoolean()
+  agentRunning: boolean;
+
+  @ApiProperty({ example: true, description: 'Whether network connection is active' })
+  @IsBoolean()
+  networkConnected: boolean;
+
+  @ApiProperty({ example: false, description: 'Whether system restart is pending' })
+  @IsBoolean()
+  pendingRestart: boolean;
+}
+
+
+========== backend\src\modules\enrollment-tokens\dto\create-enrollment-token.dto.ts ==========
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
+
+export class CreateEnrollmentTokenDto {
+  @ApiProperty({
+    description: 'Human-readable name or label for the enrollment token (e.g. Finance Desktops)',
+    example: 'HQ Windows 11 Workstations',
+  })
+  @IsString()
+  @IsNotEmpty()
+  name: string;
+
+  @ApiPropertyOptional({
+    description: 'Maximum number of device enrollments allowed with this token',
+    default: 1,
+    minimum: 1,
+    maximum: 10000,
+  })
+  @IsNumber()
+  @IsOptional()
+  @Min(1)
+  @Max(10000)
+  maxUses?: number;
+
+  @ApiPropertyOptional({
+    description: 'Token lifespan in days from creation',
+    default: 14,
+    minimum: 1,
+    maximum: 365,
+  })
+  @IsNumber()
+  @IsOptional()
+  @Min(1)
+  @Max(365)
+  expiresInDays?: number;
+}
+
+
+========== backend\src\modules\enrollment-tokens\dto\enroll-endpoint.dto.ts ==========
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { OperatingSystem } from '@prisma/client';
+import { IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+
+export class EnrollEndpointDto {
+  @ApiProperty({
+    description: 'Raw cryptographic enrollment token provided by the organization administrator',
+    example: 'vorq_enroll_8f293b1c...',
+  })
+  @IsString()
+  @IsNotEmpty()
+  enrollmentToken: string;
+
+  @ApiProperty({
+    description: 'Host network name of the machine',
+    example: 'WIN-FINANCE-01',
+  })
+  @IsString()
+  @IsNotEmpty()
+  hostname: string;
+
+  @ApiPropertyOptional({
+    description: 'Operating system platform',
+    enum: OperatingSystem,
+    default: OperatingSystem.WINDOWS,
+  })
+  @IsEnum(OperatingSystem)
+  @IsOptional()
+  operatingSystem?: OperatingSystem;
+
+  @ApiPropertyOptional({
+    description: 'OS build version',
+    example: 'Windows 11 Pro 10.0.26100',
+  })
+  @IsString()
+  @IsOptional()
+  osVersion?: string;
+
+  @ApiPropertyOptional({
+    description: 'Installed Vorqara Agent version',
+    example: '0.4.0',
+  })
+  @IsString()
+  @IsOptional()
+  agentVersion?: string;
+
+  @ApiPropertyOptional({
+    description: 'Primary network interface MAC address',
+    example: '00:15:5D:01:23:45',
+  })
+  @IsString()
+  @IsOptional()
+  macAddress?: string;
+
+  @ApiPropertyOptional({
+    description: 'Hardware BIOS/Motherboard serial number',
+    example: 'VMware-42 1a 8b...',
+  })
+  @IsString()
+  @IsOptional()
+  serialNumber?: string;
+
+  @ApiPropertyOptional({
+    description: 'Active console username on the machine',
+    example: 'Administrator',
+  })
+  @IsString()
+  @IsOptional()
+  username?: string;
+}
+
+
+========== agent-windows\src\storage\identity.rs ==========
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::Path;
+
+const IDENTITY_FILE: &str = "agent_identity.json";
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AgentIdentity {
+    pub endpoint_id: String,
+    pub jwt: String,
+}
+
+pub fn save_identity(identity: &AgentIdentity) -> Result<()> {
+    let json = serde_json::to_string_pretty(identity)?;
+    fs::write(IDENTITY_FILE, json)?;
+    Ok(())
+}
+
+pub fn load_identity() -> Option<AgentIdentity> {
+    if !Path::new(IDENTITY_FILE).exists() {
+        return None;
+    }
+
+    let content = fs::read_to_string(IDENTITY_FILE).ok()?;
+    serde_json::from_str(&content).ok()
+}
+
+
+========== agent-windows\src\api\auth.rs ==========
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+
+use super::client::ApiClient;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginRequest {
+    pub registration_key: String,
+    pub hostname: String,
+    pub operating_system: String,
+    pub agent_version: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginResponse {
+    pub access_token: String,
+    pub token_type: Option<String>,
+    pub expires_in: Option<String>,
+}
+
+pub async fn authenticate_agent(
+    api: &ApiClient,
+    registration_key: &str,
+    hostname: &str,
+    operating_system: &str,
+    agent_version: &str,
+) -> Result<LoginResponse> {
+    let request = LoginRequest {
+        registration_key: registration_key.to_string(),
+        hostname: hostname.to_string(),
+        operating_system: operating_system.to_string(),
+        agent_version: agent_version.to_string(),
+    };
+
+    let response = api
+        .post::<LoginRequest, LoginResponse>(
+            "/agent-auth/login",
+            &request,
+        )
+        .await?;
+
+    Ok(response)
+}
+
+========== PRISMA SCHEMA LOCATION ==========
+
+========== C:\Users\Hp\Documents\vorqara-endpoint\backend\node_modules\.prisma\client\schema.prisma ==========
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OrganizationStatus {
+  TRIAL
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
+
+enum RoleType {
+  SYSTEM
+  ORGANIZATION
+}
+
+enum EndpointStatus {
+  ONLINE
+  OFFLINE
+  ISOLATED
+  QUARANTINED
+  RETIRED
+}
+
+enum OperatingSystem {
+  WINDOWS
+  LINUX
+  MACOS
+}
+
+enum CommandStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+model Organization {
+  id               String             @id @default(uuid())
+  name             String
+  slug             String             @unique
+  description      String?
+  website          String?
+  email            String?            @unique
+  phone            String?
+  country          String?
+  timezone         String             @default("UTC")
+  logoUrl          String?
+  subscriptionPlan String             @default("FREE")
+  status           OrganizationStatus @default(TRIAL)
+
+  members          OrganizationMember[]
+  endpoints        Endpoint[]
+  enrollmentTokens EnrollmentToken[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([slug])
+  @@index([status])
+}
+
+model User {
+  id String @id @default(uuid())
+
+  firstName    String
+  lastName     String
+  email        String @unique
+  passwordHash String
+
+  role String @default("USER")
+
+  phone     String?
+  avatarUrl String?
+
+  isActive        Boolean @default(true)
+  isEmailVerified Boolean @default(false)
+
+  lastLoginAt DateTime?
+
+  memberships OrganizationMember[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([email])
+}
+
+model Role {
+  id String @id @default(uuid())
+
+  name        String
+  description String?
+  type        RoleType @default(ORGANIZATION)
+
+  memberships     OrganizationMember[]
+  rolePermissions RolePermission[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([name, type])
+}
+
+model Permission {
+  id String @id @default(uuid())
+
+  name        String  @unique
+  description String?
+
+  rolePermissions RolePermission[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model RolePermission {
+  id String @id @default(uuid())
+
+  roleId       String
+  permissionId String
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([roleId, permissionId])
+  @@index([roleId])
+  @@index([permissionId])
+}
+
+model OrganizationMember {
+  id String @id @default(uuid())
+
+  organizationId String
+  userId         String
+  roleId         String
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role         Role         @relation(fields: [roleId], references: [id])
+
+  isOwner Boolean @default(false)
+
+  invitedAt DateTime?
+  joinedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([organizationId, userId])
+  @@index([organizationId])
+  @@index([userId])
+}
+
+model Endpoint {
+  id String @id @default(uuid())
+
+  hostname String
+
+  deviceName String?
+
+  operatingSystem OperatingSystem
+
+  osVersion String?
+
+  agentVersion String?
+
+  serialNumber String?
+
+  ipAddress String?
+
+  macAddress String?
+
+  username String?
+
+  status EndpointStatus @default(OFFLINE)
+
+  lastSeenAt DateTime?
+
+  registeredAt DateTime @default(now())
+
+  organizationId String
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  deviceSecretHash String?
+
+  credentialIssuedAt DateTime @default(now())
+
+  credentialRevokedAt DateTime?
+
+  commands EndpointCommand[]
+
+  health EndpointHealth?
+
+  createdAt DateTime @default(now())
+
+  updatedAt DateTime @updatedAt
+
+  @@index([hostname])
+  @@index([status])
+  @@index([lastSeenAt])
+  @@index([organizationId])
+  @@index([organizationId, status])
+  @@index([organizationId, hostname])
+  @@index([serialNumber])
+  @@index([macAddress])
+}
+
+model EndpointCommand {
+  id String @id @default(uuid())
+
+  endpointId String
+
+  endpoint Endpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  command String
+
+  payload Json?
+
+  status CommandStatus @default(PENDING)
+
+  output Json?
+
+  error String?
+
+  exitCode Int?
+
+  createdBy String?
+
+  createdAt DateTime @default(now())
+
+  executedAt DateTime?
+
+  @@index([endpointId])
+  @@index([status])
+}
+
+model EndpointHealth {
+  id String @id @default(uuid())
+
+  endpointId String @unique
+
+  endpoint Endpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  cpuUsage Float @default(0)
+
+  memoryUsage Float @default(0)
+
+  diskUsage Float @default(0)
+
+  uptimeSeconds BigInt @default(0)
+
+  defenderEnabled Boolean @default(false)
+
+  firewallEnabled Boolean @default(false)
+
+  bitLockerEnabled Boolean @default(false)
+
+  secureBootEnabled Boolean @default(false)
+
+  tpmEnabled Boolean @default(false)
+
+  agentRunning Boolean @default(true)
+
+  networkConnected Boolean @default(true)
+
+  pendingRestart Boolean @default(false)
+
+  healthScore Int @default(100)
+
+  securityScore Int @default(100)
+
+  riskScore Int @default(0)
+
+  lastCollected DateTime @default(now())
+
+  createdAt DateTime @default(now())
+
+  updatedAt DateTime @updatedAt
+
+  @@index([healthScore])
+  @@index([securityScore])
+  @@index([riskScore])
+}
+
+model EnrollmentToken {
+  id String @id @default(uuid())
+
+  organizationId String
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name String
+
+  tokenHash String @unique
+
+  maxUses Int @default(1)
+
+  usedCount Int @default(0)
+
+  isActive Boolean @default(true)
+
+  expiresAt DateTime
+
+  revokedAt DateTime?
+
+  createdBy String?
+
+  createdAt DateTime @default(now())
+
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId])
+  @@index([tokenHash])
+  @@index([isActive, expiresAt])
+}
+
+========== C:\Users\Hp\Documents\vorqara-endpoint\backend\prisma\schema.prisma ==========
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OrganizationStatus {
+  TRIAL
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
+
+enum RoleType {
+  SYSTEM
+  ORGANIZATION
+}
+
+enum EndpointStatus {
+  ONLINE
+  OFFLINE
+  ISOLATED
+  QUARANTINED
+  RETIRED
+}
+
+enum OperatingSystem {
+  WINDOWS
+  LINUX
+  MACOS
+}
+
+enum CommandStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+model Organization {
+  id               String             @id @default(uuid())
+  name             String
+  slug             String             @unique
+  description      String?
+  website          String?
+  email            String?            @unique
+  phone            String?
+  country          String?
+  timezone         String             @default("UTC")
+  logoUrl          String?
+  subscriptionPlan String             @default("FREE")
+  status           OrganizationStatus @default(TRIAL)
+
+  members          OrganizationMember[]
+  endpoints        Endpoint[]
+  enrollmentTokens EnrollmentToken[]
+
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  deletedAt        DateTime?
+
+  @@index([slug])
+  @@index([status])
+}
+
+model User {
+  id String @id @default(uuid())
+
+  firstName    String
+  lastName     String
+  email        String @unique
+  passwordHash String
+
+  role String @default("USER")
+
+  phone     String?
+  avatarUrl String?
+
+  isActive        Boolean @default(true)
+  isEmailVerified Boolean @default(false)
+
+  lastLoginAt DateTime?
+
+  memberships OrganizationMember[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([email])
+}
+
+model Role {
+  id String @id @default(uuid())
+
+  name        String
+  description String?
+  type        RoleType @default(ORGANIZATION)
+
+  memberships     OrganizationMember[]
+  rolePermissions RolePermission[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([name, type])
+}
+
+model Permission {
+  id String @id @default(uuid())
+
+  name        String  @unique
+  description String?
+
+  rolePermissions RolePermission[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model RolePermission {
+  id String @id @default(uuid())
+
+  roleId       String
+  permissionId String
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([roleId, permissionId])
+  @@index([roleId])
+  @@index([permissionId])
+}
+
+model OrganizationMember {
+  id String @id @default(uuid())
+
+  organizationId String
+  userId         String
+  roleId         String
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role         Role         @relation(fields: [roleId], references: [id])
+
+  isOwner Boolean @default(false)
+
+  invitedAt DateTime?
+  joinedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([organizationId, userId])
+  @@index([organizationId])
+  @@index([userId])
+}
+
+model Endpoint {
+  id String @id @default(uuid())
+
+  hostname String
+
+  deviceName String?
+
+  operatingSystem OperatingSystem
+
+  osVersion String?
+
+  agentVersion String?
+
+  serialNumber String?
+
+  ipAddress String?
+
+  macAddress String?
+
+  username String?
+
+  status EndpointStatus @default(OFFLINE)
+
+  lastSeenAt DateTime?
+
+  registeredAt DateTime @default(now())
+
+  organizationId String
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  deviceSecretHash String?
+
+  credentialIssuedAt DateTime @default(now())
+
+  credentialRevokedAt DateTime?
+
+  commands EndpointCommand[]
+
+  health EndpointHealth?
+
+  createdAt DateTime @default(now())
+
+  updatedAt DateTime @updatedAt
+
+  @@index([hostname])
+  @@index([status])
+  @@index([lastSeenAt])
+  @@index([organizationId])
+  @@index([organizationId, status])
+  @@index([organizationId, hostname])
+  @@index([serialNumber])
+  @@index([macAddress])
+}
+
+model EndpointCommand {
+  id String @id @default(uuid())
+
+  endpointId String
+
+  endpoint Endpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  command String
+
+  payload Json?
+
+  status CommandStatus @default(PENDING)
+
+  output Json?
+
+  error String?
+
+  exitCode Int?
+
+  createdBy String?
+
+  createdAt DateTime @default(now())
+
+  executedAt DateTime?
+
+  @@index([endpointId])
+  @@index([status])
+}
+
+model EndpointHealth {
+  id String @id @default(uuid())
+
+  endpointId String @unique
+
+  endpoint Endpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  cpuUsage Float @default(0)
+
+  memoryUsage Float @default(0)
+
+  diskUsage Float @default(0)
+
+  uptimeSeconds BigInt @default(0)
+
+  defenderEnabled Boolean @default(false)
+
+  firewallEnabled Boolean @default(false)
+
+  bitLockerEnabled Boolean @default(false)
+
+  secureBootEnabled Boolean @default(false)
+
+  tpmEnabled Boolean @default(false)
+
+  agentRunning Boolean @default(true)
+
+  networkConnected Boolean @default(true)
+
+  pendingRestart Boolean @default(false)
+
+  healthScore Int @default(100)
+
+  securityScore Int @default(100)
+
+  riskScore Int @default(0)
+
+  lastCollected DateTime @default(now())
+
+  createdAt DateTime @default(now())
+
+  updatedAt DateTime @updatedAt
+
+  @@index([healthScore])
+  @@index([securityScore])
+  @@index([riskScore])
+}
+
+model EnrollmentToken {
+  id String @id @default(uuid())
+
+  organizationId String
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name String
+
+  tokenHash String @unique
+
+  maxUses Int @default(1)
+
+  usedCount Int @default(0)
+
+  isActive Boolean @default(true)
+
+  expiresAt DateTime
+
+  revokedAt DateTime?
+
+  createdBy String?
+
+  createdAt DateTime @default(now())
+
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId])
+  @@index([tokenHash])
+  @@index([isActive, expiresAt])
+}
+
+========== RECENT MIGRATIONS ==========
+
+========== C:\Users\Hp\Documents\vorqara-endpoint\backend\prisma\migrations\20261116100000_multi_tenant_enrollment_and_device_credentials\migration.sql ==========
+-- Stage 1: Create EnrollmentToken table
+CREATE TABLE "public"."EnrollmentToken" (
+    "id" TEXT NOT NULL,
+    "organizationId" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "tokenHash" TEXT NOT NULL,
+    "maxUses" INTEGER NOT NULL DEFAULT 1,
+    "usedCount" INTEGER NOT NULL DEFAULT 0,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "expiresAt" TIMESTAMP(3) NOT NULL,
+    "revokedAt" TIMESTAMP(3),
+    "createdBy" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "EnrollmentToken_pkey" PRIMARY KEY ("id")
+);
+
+-- Unique and standard indexes for EnrollmentToken
+CREATE UNIQUE INDEX "EnrollmentToken_tokenHash_key" ON "public"."EnrollmentToken"("tokenHash");
+CREATE INDEX "EnrollmentToken_organizationId_idx" ON "public"."EnrollmentToken"("organizationId");
+CREATE INDEX "EnrollmentToken_tokenHash_idx" ON "public"."EnrollmentToken"("tokenHash");
+CREATE INDEX "EnrollmentToken_isActive_expiresAt_idx" ON "public"."EnrollmentToken"("isActive", "expiresAt");
+
+-- Add foreign key constraint for EnrollmentToken
+ALTER TABLE "public"."EnrollmentToken" ADD CONSTRAINT "EnrollmentToken_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "public"."Organization"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- Stage 2: Add Device Credentials & Relax Indexes on Endpoint
+ALTER TABLE "public"."Endpoint" ADD COLUMN "deviceSecretHash" TEXT;
+ALTER TABLE "public"."Endpoint" ADD COLUMN "credentialIssuedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE "public"."Endpoint" ADD COLUMN "credentialRevokedAt" TIMESTAMP(3);
+
+-- Drop old global unique indexes if they exist
+DROP INDEX IF EXISTS "public"."Endpoint_serialNumber_key";
+DROP INDEX IF EXISTS "public"."Endpoint_macAddress_key";
+
+-- Create safe tenant-scoped indexes
+CREATE INDEX "Endpoint_serialNumber_idx" ON "public"."Endpoint"("serialNumber");
+CREATE INDEX "Endpoint_macAddress_idx" ON "public"."Endpoint"("macAddress");
+CREATE INDEX "Endpoint_organizationId_status_idx" ON "public"."Endpoint"("organizationId", "status");
+CREATE INDEX "Endpoint_organizationId_hostname_idx" ON "public"."Endpoint"("organizationId", "hostname");
+
+-- Stage 3: Safe Backfill & Constraint Hardening
+-- Ensure default beta organization exists for any orphan endpoints
+INSERT INTO "public"."Organization" ("id", "name", "slug", "subscriptionPlan", "status", "createdAt", "updatedAt")
+VALUES ('00000000-0000-0000-0000-000000000001', 'Default Beta Organization', 'beta-default', 'FREE', 'ACTIVE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+ON CONFLICT ("slug") DO NOTHING;
+
+-- Backfill any existing endpoints with null organizationId
+UPDATE "public"."Endpoint"
+SET "organizationId" = '00000000-0000-0000-0000-000000000001'
+WHERE "organizationId" IS NULL;
+
+-- Harden organizationId column to NOT NULL
+ALTER TABLE "public"."Endpoint" ALTER COLUMN "organizationId" SET NOT NULL;
+
+-- Update foreign key constraint to RESTRICT
+ALTER TABLE "public"."Endpoint" DROP CONSTRAINT IF EXISTS "Endpoint_organizationId_fkey";
+ALTER TABLE "public"."Endpoint" ADD CONSTRAINT "Endpoint_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "public"."Organization"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+========== C:\Users\Hp\Documents\vorqara-endpoint\backend\prisma\migrations\20261116100000_multi_tenant_enrollment_and_device_credentials\rollback.sql ==========
+-- Rollback for 20261116100000_multi_tenant_enrollment_and_device_credentials
+
+-- Revert foreign key to SET NULL
+ALTER TABLE "public"."Endpoint" DROP CONSTRAINT IF EXISTS "Endpoint_organizationId_fkey";
+ALTER TABLE "public"."Endpoint" ADD CONSTRAINT "Endpoint_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "public"."Organization"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- Revert organizationId column to nullable
+ALTER TABLE "public"."Endpoint" ALTER COLUMN "organizationId" DROP NOT NULL;
+
+-- Drop tenant-scoped indexes
+DROP INDEX IF EXISTS "public"."Endpoint_organizationId_hostname_idx";
+DROP INDEX IF EXISTS "public"."Endpoint_organizationId_status_idx";
+DROP INDEX IF EXISTS "public"."Endpoint_macAddress_idx";
+DROP INDEX IF EXISTS "public"."Endpoint_serialNumber_idx";
+
+-- Restore unique indexes
+CREATE UNIQUE INDEX "Endpoint_serialNumber_key" ON "public"."Endpoint"("serialNumber");
+CREATE UNIQUE INDEX "Endpoint_macAddress_key" ON "public"."Endpoint"("macAddress");
+
+-- Drop device credentials columns
+ALTER TABLE "public"."Endpoint" DROP COLUMN IF EXISTS "credentialRevokedAt";
+ALTER TABLE "public"."Endpoint" DROP COLUMN IF EXISTS "credentialIssuedAt";
+ALTER TABLE "public"."Endpoint" DROP COLUMN IF EXISTS "deviceSecretHash";
+
+-- Drop EnrollmentToken table
+DROP TABLE IF EXISTS "public"."EnrollmentToken" CASCADE;
+
+========== C:\Users\Hp\Documents\vorqara-endpoint\backend\prisma\migrations\20260806112213_endpoint_health\migration.sql ==========
+-- CreateTable
+CREATE TABLE "public"."EndpointHealth" (
+    "id" TEXT NOT NULL,
+    "endpointId" TEXT NOT NULL,
+    "cpuUsage" DOUBLE PRECISION NOT NULL DEFAULT 0,
+    "memoryUsage" DOUBLE PRECISION NOT NULL DEFAULT 0,
+    "diskUsage" DOUBLE PRECISION NOT NULL DEFAULT 0,
+    "uptimeSeconds" BIGINT NOT NULL DEFAULT 0,
+    "defenderEnabled" BOOLEAN NOT NULL DEFAULT false,
+    "firewallEnabled" BOOLEAN NOT NULL DEFAULT false,
+    "bitLockerEnabled" BOOLEAN NOT NULL DEFAULT false,
+    "secureBootEnabled" BOOLEAN NOT NULL DEFAULT false,
+    "tpmEnabled" BOOLEAN NOT NULL DEFAULT false,
+    "agentRunning" BOOLEAN NOT NULL DEFAULT true,
+    "networkConnected" BOOLEAN NOT NULL DEFAULT true,
+    "pendingRestart" BOOLEAN NOT NULL DEFAULT false,
+    "healthScore" INTEGER NOT NULL DEFAULT 100,
+    "securityScore" INTEGER NOT NULL DEFAULT 100,
+    "riskScore" INTEGER NOT NULL DEFAULT 0,
+    "lastCollected" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "EndpointHealth_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateIndex
+CREATE UNIQUE INDEX "EndpointHealth_endpointId_key" ON "public"."EndpointHealth"("endpointId");
+
+-- CreateIndex
+CREATE INDEX "EndpointHealth_healthScore_idx" ON "public"."EndpointHealth"("healthScore");
+
+-- CreateIndex
+CREATE INDEX "EndpointHealth_securityScore_idx" ON "public"."EndpointHealth"("securityScore");
+
+-- CreateIndex
+CREATE INDEX "EndpointHealth_riskScore_idx" ON "public"."EndpointHealth"("riskScore");
+
+-- AddForeignKey
+ALTER TABLE "public"."EndpointHealth" ADD CONSTRAINT "EndpointHealth_endpointId_fkey" FOREIGN KEY ("endpointId") REFERENCES "public"."Endpoint"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+========== C:\Users\Hp\Documents\vorqara-endpoint\backend\prisma\migrations\20260806081454_command_results\migration.sql ==========
+-- AlterTable
+ALTER TABLE "public"."EndpointCommand" ADD COLUMN     "createdBy" TEXT,
+ADD COLUMN     "error" TEXT,
+ADD COLUMN     "exitCode" INTEGER,
+ADD COLUMN     "output" JSONB;

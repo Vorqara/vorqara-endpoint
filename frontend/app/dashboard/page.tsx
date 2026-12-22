@@ -285,7 +285,7 @@ export default function DashboardOverviewPage() {
           <div className="rounded-xl border border-slate-800 bg-[#0F172A] p-5 shadow-lg">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-slate-400">
-                Isolated / Incident
+                Marked isolated
               </span>
               <div
                 className={`flex h-8 w-8 items-center justify-center rounded-lg border ${
@@ -308,13 +308,13 @@ export default function DashboardOverviewPage() {
                 {summary.isolatedEndpoints}
               </span>
               <span className="text-[11px] text-slate-400">
-                isolated
+                recorded
               </span>
             </div>
             <div className="mt-2 text-[10px] text-slate-400">
               {summary.isolatedEndpoints > 0
-                ? "Network isolation applied"
-                : "No active containment"}
+                ? "Database marker only; agent-enforced isolation is unsupported."
+                : "No endpoint is marked isolated."}
             </div>
           </div>
         </div>
@@ -328,7 +328,7 @@ export default function DashboardOverviewPage() {
             <span className="font-medium text-slate-300">Additional Statuses:</span>
             {summary.quarantinedEndpoints > 0 && (
               <span className="text-amber-300">
-                Quarantined: {summary.quarantinedEndpoints}
+                Marked quarantined (unverified): {summary.quarantinedEndpoints}
               </span>
             )}
             {summary.retiredEndpoints > 0 && (

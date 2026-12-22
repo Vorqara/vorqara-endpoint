@@ -51,4 +51,7 @@ export const permissions = [
   'permissions:read',
   'permissions:update',
   'permissions:delete',
+
+  // Security audit
+  'security-audit:read',
 ];

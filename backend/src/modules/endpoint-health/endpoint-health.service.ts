@@ -1,39 +1,71 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { EndpointStatus } from '@prisma/client';
 
 import { PrismaService } from '../../database/prisma.service';
+import { HealthIntelligenceService } from '../health-intelligence/health-intelligence.service';
 
 @Injectable()
 export class EndpointHealthService {
+  private readonly healthIntelligence: HealthIntelligenceService;
+
   constructor(
     private readonly prisma: PrismaService,
-  ) {}
+    @Optional() healthIntelligenceService?: HealthIntelligenceService,
+  ) {
+    this.healthIntelligence =
+      healthIntelligenceService ?? new HealthIntelligenceService();
+  }
 
   async upsertHealth(
     endpointId: string,
+    organizationId: string,
     data: {
       cpuUsage: number;
       memoryUsage: number;
       diskUsage: number;
       uptimeSeconds: bigint | number;
 
-      defenderEnabled: boolean;
-      firewallEnabled: boolean;
-      bitLockerEnabled: boolean;
-      secureBootEnabled: boolean;
-      tpmEnabled: boolean;
+      defenderEnabled?: boolean;
+      firewallEnabled?: boolean;
+      bitLockerEnabled?: boolean;
+      secureBootEnabled?: boolean;
+      tpmEnabled?: boolean;
 
       agentRunning: boolean;
       networkConnected: boolean;
       pendingRestart: boolean;
     },
   ) {
-    const endpoint = await this.prisma.endpoint.findUnique({
-      where: { id: endpointId },
+    const endpoint = await this.prisma.endpoint.findFirst({
+      where: {
+        id: endpointId,
+        organizationId,
+        credentialRevokedAt: null,
+        status: { not: EndpointStatus.RETIRED },
+      },
+      select: { id: true },
     });
 
     if (!endpoint) {
       throw new NotFoundException('Endpoint not found.');
     }
+
+    const intelligence = this.healthIntelligence.calculateHealth({
+      cpuUsage: data.cpuUsage,
+      memoryUsage: data.memoryUsage,
+      diskUsage: data.diskUsage,
+      uptimeSeconds: Number(data.uptimeSeconds),
+      defenderEnabled: data.defenderEnabled,
+      firewallEnabled: data.firewallEnabled,
+      bitlockerEnabled: data.bitLockerEnabled,
+      secureBootEnabled: data.secureBootEnabled,
+      tpmEnabled: data.tpmEnabled,
+      agentRunning: data.agentRunning,
+      networkConnected: data.networkConnected,
+      pendingRestart: data.pendingRestart,
+    });
+
+    const riskScore = Math.max(0, 100 - intelligence.securityScore);
 
     return this.prisma.endpointHealth.upsert({
       where: {
@@ -58,9 +90,9 @@ export class EndpointHealthService {
         networkConnected: data.networkConnected,
         pendingRestart: data.pendingRestart,
 
-        healthScore: 100,
-        securityScore: 100,
-        riskScore: 0,
+        healthScore: intelligence.healthScore,
+        securityScore: intelligence.securityScore,
+        riskScore,
 
         lastCollected: new Date(),
       },
@@ -81,20 +113,23 @@ export class EndpointHealthService {
         networkConnected: data.networkConnected,
         pendingRestart: data.pendingRestart,
 
+        healthScore: intelligence.healthScore,
+        securityScore: intelligence.securityScore,
+        riskScore,
+
         lastCollected: new Date(),
       },
     });
   }
 
-  async getHealth(endpointId: string, organizationId?: string) {
-    if (organizationId) {
-      const endpoint = await this.prisma.endpoint.findFirst({
-        where: { id: endpointId, organizationId },
-      });
+  async getHealth(endpointId: string, organizationId: string) {
+    const endpoint = await this.prisma.endpoint.findFirst({
+      where: { id: endpointId, organizationId },
+      select: { id: true },
+    });
 
-      if (!endpoint) {
-        throw new NotFoundException('Endpoint health record not found.');
-      }
+    if (!endpoint) {
+      throw new NotFoundException('Endpoint health record not found.');
     }
 
     const health = await this.prisma.endpointHealth.findUnique({
@@ -110,14 +145,9 @@ export class EndpointHealthService {
     return health;
   }
 
-  async getAllHealth(organizationId?: string) {
-    const where: any = {};
-    if (organizationId) {
-      where.endpoint = { organizationId };
-    }
-
+  async getAllHealth(organizationId: string) {
     return this.prisma.endpointHealth.findMany({
-      where,
+      where: { endpoint: { organizationId } },
       orderBy: {
         lastCollected: 'desc',
       },

@@ -22,12 +22,16 @@ import { UpdateUserDto } from './dto/update-user.dto';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
 import { Permissions } from '../../common/decorators/permissions.decorator';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { PERMISSIONS } from '../permissions/constants/permissions.constants';
 
 @ApiTags('Users')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+@Roles('SUPER_ADMIN')
 @Controller('users')
 export class UsersController {
   constructor(
@@ -39,8 +43,11 @@ export class UsersController {
     summary: 'Create a new user',
   })
   @Post()
-  create(@Body() dto: CreateUserDto) {
-    return this.usersService.create(dto);
+  create(
+    @Body() dto: CreateUserDto,
+    @CurrentUser() user: any,
+  ) {
+    return this.usersService.create(dto, user.id);
   }
 
   @Permissions(PERMISSIONS.USERS_READ)
@@ -69,8 +76,9 @@ export class UsersController {
   update(
     @Param('id') id: string,
     @Body() dto: UpdateUserDto,
+    @CurrentUser() user: any,
   ) {
-    return this.usersService.update(id, dto);
+    return this.usersService.update(id, dto, user.id);
   }
 
   @Permissions(PERMISSIONS.USERS_DELETE)
@@ -78,7 +86,10 @@ export class UsersController {
     summary: 'Soft-delete user',
   })
   @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.usersService.remove(id);
+  remove(
+    @Param('id') id: string,
+    @CurrentUser() user: any,
+  ) {
+    return this.usersService.remove(id, user.id);
   }
 }

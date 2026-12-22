@@ -1,41 +1,45 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Post,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 
-import {
-  ApiBearerAuth,
-  ApiOperation,
-  ApiTags,
-} from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { AuthService } from './auth.service';
 
-import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { RateLimit } from '../../common/rate-limit/rate-limit.decorator';
 
 @ApiTags('Authentication')
 @Controller('auth')
 export class AuthController {
-  constructor(
-    private readonly authService: AuthService,
-  ) {}
+  constructor(private readonly authService: AuthService) {}
 
   @Post('register')
-  @ApiOperation({
-    summary: 'Register a new user',
+  @RateLimit({
+    name: 'auth-register',
+    ipLimit: 20,
+    windowMs: 60 * 60 * 1000,
   })
-  register(@Body() dto: RegisterDto) {
-    return this.authService.register(dto);
+  @ApiOperation({
+    summary: 'Public registration is disabled',
+  })
+  register() {
+    return this.authService.register();
   }
 
   @Post('login')
+  @RateLimit({
+    name: 'auth-login',
+    ipLimit: 60,
+    windowMs: 15 * 60 * 1000,
+    identifier: {
+      field: 'email',
+      normalization: 'email',
+      limit: 12,
+      windowMs: 15 * 60 * 1000,
+    },
+  })
   @ApiOperation({
     summary: 'Login user',
   })

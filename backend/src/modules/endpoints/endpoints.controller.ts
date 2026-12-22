@@ -4,7 +4,6 @@ import {
   Delete,
   ForbiddenException,
   Get,
-  Headers,
   Param,
   Patch,
   Post,
@@ -22,12 +21,12 @@ import { TenantGuard } from '../../common/guards/tenant.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { Permissions } from '../../common/decorators/permissions.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { CurrentOrganizationId } from '../../common/decorators/current-organization-id.decorator';
 import { AgentJwtGuard } from '../../common/guards/agent-jwt.guard';
 import { PERMISSIONS } from '../permissions/constants/permissions.constants';
 
 import { EndpointsService } from './endpoints.service';
 
-import { CreateEndpointDto } from './dto/create-endpoint.dto';
 import { UpdateEndpointDto } from './dto/update-endpoint.dto';
 import { HeartbeatDto } from './dto/heartbeat.dto';
 
@@ -45,20 +44,6 @@ export class EndpointsController {
    |--------------------------------------------------------------------------
    */
 
-  @Post()
-  @UseGuards(AgentJwtGuard)
-  @ApiOperation({
-    summary: 'Register endpoint (Agent)',
-  })
-  register(
-    @Body()
-    dto: CreateEndpointDto,
-    @CurrentUser()
-    agent: any,
-  ) {
-    return this.endpointsService.register(dto, agent?.organizationId);
-  }
-
   @Post(':id/heartbeat')
   @UseGuards(AgentJwtGuard)
   @ApiOperation({
@@ -72,13 +57,13 @@ export class EndpointsController {
     @CurrentUser()
     agent: any,
   ) {
-    if (agent?.sub && agent.sub !== id) {
+    if (agent.sub !== id) {
       throw new ForbiddenException(
         'Agent not authorized to send heartbeat for another endpoint.',
       );
     }
 
-    return this.endpointsService.heartbeat(id, dto);
+    return this.endpointsService.heartbeat(id, agent.organizationId, dto);
   }
 
   /*
@@ -94,9 +79,9 @@ export class EndpointsController {
     summary: 'Dashboard Summary',
   })
   dashboardSummary(
-    @Headers('x-organization-id') orgId?: string,
+    @CurrentOrganizationId() organizationId: string,
   ) {
-    return this.endpointsService.dashboardSummary(orgId);
+    return this.endpointsService.dashboardSummary(organizationId);
   }
 
   @Get()
@@ -106,9 +91,9 @@ export class EndpointsController {
     summary: 'Get all endpoints',
   })
   findAll(
-    @Headers('x-organization-id') orgId?: string,
+    @CurrentOrganizationId() organizationId: string,
   ) {
-    return this.endpointsService.findAll(orgId);
+    return this.endpointsService.findAll(organizationId);
   }
 
   @Get(':id')
@@ -120,9 +105,9 @@ export class EndpointsController {
   findOne(
     @Param('id')
     id: string,
-    @Headers('x-organization-id') orgId?: string,
+    @CurrentOrganizationId() organizationId: string,
   ) {
-    return this.endpointsService.findOne(id, orgId);
+    return this.endpointsService.findOne(id, organizationId);
   }
 
   @Patch(':id')
@@ -136,9 +121,10 @@ export class EndpointsController {
     id: string,
     @Body()
     dto: UpdateEndpointDto,
-    @Headers('x-organization-id') orgId?: string,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser() user: any,
   ) {
-    return this.endpointsService.update(id, dto, orgId);
+    return this.endpointsService.update(id, dto, organizationId, user.id);
   }
 
   @Delete(':id')
@@ -150,50 +136,54 @@ export class EndpointsController {
   remove(
     @Param('id')
     id: string,
-    @Headers('x-organization-id') orgId?: string,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser() user: any,
   ) {
-    return this.endpointsService.remove(id, orgId);
+    return this.endpointsService.remove(id, organizationId, user.id);
   }
 
   @Patch(':id/isolate')
   @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
   @Permissions(PERMISSIONS.ENDPOINT_ISOLATE)
   @ApiOperation({
-    summary: 'Isolate endpoint',
+    summary: 'Unsupported until agent-side network isolation is implemented',
   })
   isolate(
     @Param('id')
     id: string,
-    @Headers('x-organization-id') orgId?: string,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser() user: any,
   ) {
-    return this.endpointsService.isolate(id, orgId);
+    return this.endpointsService.isolate(id, organizationId, user.id);
   }
 
   @Patch(':id/restore')
   @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
   @Permissions(PERMISSIONS.ENDPOINT_RESTORE)
   @ApiOperation({
-    summary: 'Restore endpoint',
+    summary: 'Unsupported until agent-side network isolation is implemented',
   })
   restore(
     @Param('id')
     id: string,
-    @Headers('x-organization-id') orgId?: string,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser() user: any,
   ) {
-    return this.endpointsService.restore(id, orgId);
+    return this.endpointsService.restore(id, organizationId, user.id);
   }
 
   @Post(':id/revoke-credentials')
   @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
-  @Permissions(PERMISSIONS.DEVICES_UPDATE)
+  @Permissions(PERMISSIONS.DEVICES_DELETE)
   @ApiOperation({
     summary: 'Revoke endpoint device credentials (Dashboard)',
   })
   revokeCredentials(
     @Param('id')
     id: string,
-    @Headers('x-organization-id') orgId?: string,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser() user: any,
   ) {
-    return this.endpointsService.revokeCredentials(id, orgId);
+    return this.endpointsService.revokeCredentials(id, organizationId, user.id);
   }
 }
