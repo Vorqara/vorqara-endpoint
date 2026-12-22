@@ -23,7 +23,9 @@ fn is_protected_process(name: &str) -> bool {
             | "nissrv.exe"
             | "senseir.exe"
             | "sensece.exe"
+            | "mssense.exe"
             | "securityhealthservice.exe"
+            | "securityhealthsystray.exe"
             | "wdnisvc.exe"
     )
 }

@@ -10,10 +10,9 @@ $pending = (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVers
 $sessionManagerPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
 if (Test-Path -LiteralPath $sessionManagerPath) {
     $sessionManager = Get-ItemProperty -LiteralPath $sessionManagerPath -ErrorAction Stop
-    $renameOperations = $sessionManager.PendingFileRenameOperations
-    $renameOperations2 = $sessionManager.PendingFileRenameOperations2
-    if (($null -ne $renameOperations -and $renameOperations.Count -gt 0) -or
-        ($null -ne $renameOperations2 -and $renameOperations2.Count -gt 0)) {
+    $renameOperations = @($sessionManager.PendingFileRenameOperations | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $renameOperations2 = @($sessionManager.PendingFileRenameOperations2 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($renameOperations.Count -gt 0 -or $renameOperations2.Count -gt 0) {
         $pending = $true
     }
 }

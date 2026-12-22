@@ -28,7 +28,8 @@ pub async fn submit_command_result(
     request: &CommandResultRequest,
 ) -> Result<()> {
     let endpoint = format!("/endpoint-commands/{}/result", command_id);
-    api.post_authorized_no_response(&endpoint, jwt, request).await
+    api.post_authorized_no_response(&endpoint, jwt, request)
+        .await
 }
 
 #[cfg(test)]
