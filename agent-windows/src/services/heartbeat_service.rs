@@ -17,4 +17,3 @@ pub async fn send_single_heartbeat(api: &ApiClient, endpoint_id: &str, jwt: &str
     let payload = collect_heartbeat_payload();
     send_heartbeat(api, endpoint_id, jwt, &payload).await
 }
-
