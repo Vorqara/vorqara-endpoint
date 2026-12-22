@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,6 +29,13 @@ pub struct AgentEngine;
 
 impl AgentEngine {
     pub async fn run() -> Result<()> {
+        Self::run_with_shutdown(std::future::pending::<()>()).await
+    }
+
+    pub async fn run_with_shutdown<F>(shutdown: F) -> Result<()>
+    where
+        F: Future<Output = ()>,
+    {
         log::info!("====================================");
         log::info!("Vorqara Endpoint Agent");
         log::info!("====================================");
@@ -70,6 +78,7 @@ impl AgentEngine {
         ));
 
         tokio::select! {
+            _ = shutdown => Ok(()),
             result = heartbeat_task => worker_exit_result(result, "heartbeat"),
             result = health_task => worker_exit_result(result, "health telemetry"),
             result = commands_task => worker_exit_result(result, "command polling"),

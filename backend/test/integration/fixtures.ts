@@ -57,7 +57,7 @@ export function fixtureEmail(
   harness: IntegrationHarness,
   name: string,
 ): string {
-  return `${harness.idPrefix}.${name}@example.invalid`;
+  return `${harness.idPrefix}.${name}@example.com`;
 }
 
 export async function createIntegrationHarness(
