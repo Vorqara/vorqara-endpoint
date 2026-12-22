@@ -63,4 +63,4 @@ Uninstallation removes the service and its API URL configuration but deliberatel
 - Do not store enrollment tokens in the service configuration or source control.
 - The service runs as LocalSystem so it can access the machine-protected DPAPI identity and collect the required Windows security posture.
 - Defender, firewall, BitLocker, TPM and Secure Boot values are reported as unknown when the operating system does not return an explicit supported state.
-- Network connectivity and pending-restart telemetry remain unknown until reliable collectors are implemented; unknown is not represented as healthy.
+- Network connectivity reports whether a non-loopback adapter is operational; it does not claim Internet reachability. Pending restart is inferred from Windows servicing and registry signals. If either collector cannot obtain reliable data, the state remains unknown.

@@ -108,3 +108,9 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run agent tests
         run: cargo test --all-targets
+      - name: Validate PowerShell installer syntax
+        shell: pwsh
+        run: |
+          Get-ChildItem scripts -Filter *.ps1 | ForEach-Object {
+            [void][scriptblock]::Create((Get-Content -LiteralPath $_.FullName -Raw))
+          }
