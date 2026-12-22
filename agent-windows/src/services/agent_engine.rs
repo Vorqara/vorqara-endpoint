@@ -36,17 +36,25 @@ impl AgentEngine {
     where
         F: Future<Output = ()>,
     {
+        tokio::pin!(shutdown);
+
         log::info!("====================================");
         log::info!("Vorqara Endpoint Agent");
         log::info!("====================================");
 
-        let config = AgentConfig::load(None)?;
-        let api = ApiClient::new(&config.api_url, config.allow_insecure_http)?;
-        let mut identity = bootstrap(&api, &config).await?;
-        let access_token = if identity.pending_rotation_operation_id.is_some() {
-            resume_pending_rotation(&api, &config.identity_path, &mut identity).await?
-        } else {
-            authenticate_with_retry(&api, &identity.endpoint_id, &identity.device_secret).await?
+        let (config, api, identity, access_token) = tokio::select! {
+            _ = &mut shutdown => return Ok(()),
+            result = async {
+                let config = AgentConfig::load(None)?;
+                let api = ApiClient::new(&config.api_url, config.allow_insecure_http)?;
+                let mut identity = bootstrap(&api, &config).await?;
+                let access_token = if identity.pending_rotation_operation_id.is_some() {
+                    resume_pending_rotation(&api, &config.identity_path, &mut identity).await?
+                } else {
+                    authenticate_with_retry(&api, &identity.endpoint_id, &identity.device_secret).await?
+                };
+                Ok::<_, anyhow::Error>((config, api, identity, access_token))
+            } => result?,
         };
         let session = Arc::new(RwLock::new(AgentSession {
             identity,
@@ -78,7 +86,7 @@ impl AgentEngine {
         ));
 
         tokio::select! {
-            _ = shutdown => Ok(()),
+            _ = &mut shutdown => Ok(()),
             result = heartbeat_task => worker_exit_result(result, "heartbeat"),
             result = health_task => worker_exit_result(result, "health telemetry"),
             result = commands_task => worker_exit_result(result, "command polling"),
