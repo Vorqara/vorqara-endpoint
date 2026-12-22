@@ -27,7 +27,6 @@ pub fn execute(script: &str) -> Result<String> {
 
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr).to_string();
-
         return Err(anyhow!(error));
     }
 
@@ -40,7 +39,7 @@ mod tests {
 
     #[test]
     fn parses_only_explicit_boolean_states() {
-        assert!(parse_boolean_output(" True\\r\\n", "test").unwrap());
+        assert!(parse_boolean_output(" True\r\n", "test").unwrap());
         assert!(!parse_boolean_output("False", "test").unwrap());
         assert!(parse_boolean_output("", "test").is_err());
         assert!(parse_boolean_output("unknown", "test").is_err());
