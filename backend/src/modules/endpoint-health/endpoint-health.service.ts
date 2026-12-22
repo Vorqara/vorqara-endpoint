@@ -110,8 +110,8 @@ export class EndpointHealthService {
         tpmEnabled: data.tpmEnabled,
 
         agentRunning: data.agentRunning,
-        networkConnected: data.networkConnected,
-        pendingRestart: data.pendingRestart,
+        networkConnected: data.networkConnected ?? null,
+        pendingRestart: data.pendingRestart ?? null,
 
         healthScore: intelligence.healthScore,
         securityScore: intelligence.securityScore,

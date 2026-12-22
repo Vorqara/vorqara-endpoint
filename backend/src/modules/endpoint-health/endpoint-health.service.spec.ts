@@ -51,6 +51,7 @@ describe('EndpointHealthService lifecycle boundaries', () => {
 
     await service.upsertHealth('endpoint-1', 'org-1', {
       ...health,
+      bitLockerEnabled: true,
       networkConnected: null,
       pendingRestart: null,
     });
