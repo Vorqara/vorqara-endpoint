@@ -9,7 +9,7 @@ use std::ffi::c_void;
 #[cfg(windows)]
 use std::ptr::null_mut;
 #[cfg(windows)]
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 #[cfg(windows)]
 use std::time::Duration;
 #[cfg(windows)]
@@ -26,7 +26,7 @@ use windows_sys::Win32::System::Services::{
 #[cfg(windows)]
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
-static STATUS_HANDLE: AtomicIsize = AtomicIsize::new(0);
+static STATUS_HANDLE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
 /// Starts through the Windows Service Control Manager when installed as a service.
 /// When launched interactively, it falls back to the same agent in console mode.
@@ -90,7 +90,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
             null_mut(),
         )
     };
-    if handle == 0 {
+    if handle.is_null() {
         log::error!("Could not register the Vorqara Windows service control handler.");
         return;
     }
@@ -153,7 +153,7 @@ fn report_service_status(
     wait_hint: u32,
 ) {
     let handle: SERVICE_STATUS_HANDLE = STATUS_HANDLE.load(Ordering::Acquire);
-    if handle == 0 {
+    if handle.is_null() {
         return;
     }
 
