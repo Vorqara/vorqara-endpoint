@@ -157,13 +157,15 @@ async function assertDatabaseIdentity(prisma: PrismaService): Promise<void> {
     );
   }
 
+  const databaseName = identity[0]?.databaseName ?? 'unavailable';
+  const serverVersion = identity[0]?.serverVersion ?? 'unavailable';
   if (
     identity.length !== 1 ||
-    identity[0].databaseName !== 'vorqara_rehearsal' ||
-    identity[0].serverVersion !== '17.12'
+    databaseName !== 'vorqara_rehearsal' ||
+    !/^17\.12(?:\s|$)/.test(serverVersion)
   ) {
     throw new Error(
-      'PostgreSQL identity verification failed; expected vorqara_rehearsal on PostgreSQL 17.12.',
+      `PostgreSQL identity verification failed; received database ${databaseName} on server version ${serverVersion}; expected vorqara_rehearsal on PostgreSQL 17.12.`,
     );
   }
 
