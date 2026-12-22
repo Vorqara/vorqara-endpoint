@@ -59,10 +59,11 @@ describe('PostgreSQL command and telemetry integration', () => {
 
   async function enroll(organization: FixtureOrganization, token: string) {
     const operationId = await createOperationId(harness!, 'enrollment');
+    const uniqueSuffix = operationId.replace(/-/g, '').slice(0, 8);
     return enrollEndpoint(harness!, token, {
       operationId,
-      hostname: `HOST-${organization.slug}`,
-      serialNumber: `SERIAL-${organization.slug}`,
+      hostname: `HOST-${organization.slug}-${uniqueSuffix}`,
+      serialNumber: `SERIAL-${organization.slug}-${uniqueSuffix}`,
     });
   }
 

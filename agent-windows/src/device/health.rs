@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 
 use sysinfo::{Disks, System};
 
+use crate::device::network::network_connected;
+use crate::windows::pending_restart::pending_restart;
 use crate::windows::{
     bitlocker::bitlocker_enabled, defender::defender_enabled, firewall::firewall_enabled,
     secure_boot::secure_boot_enabled, tpm::tpm_enabled,
@@ -32,9 +34,9 @@ pub struct SystemHealth {
 
     pub agent_running: bool,
 
-    pub network_connected: bool,
+    pub network_connected: Option<bool>,
 
-    pub pending_restart: bool,
+    pub pending_restart: Option<bool>,
 }
 
 pub fn collect_health() -> Result<SystemHealth> {
@@ -95,9 +97,9 @@ pub fn collect_health() -> Result<SystemHealth> {
 
         agent_running: true,
 
-        network_connected: true,
+        network_connected: network_connected().ok(),
 
-        pending_restart: false,
+        pending_restart: pending_restart().ok(),
     })
 }
 

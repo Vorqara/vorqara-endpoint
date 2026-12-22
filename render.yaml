@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: vorqara-endpoint-staging-api
+    runtime: node
+    plan: 0.5c-512mb
+    region: frankfurt
+    rootDir: backend
+    branch: work/windows-beta-hardening
+    buildCommand: npm ci --include=dev && npm run db:generate && npm run db:preflight:static && npm run build
+    preDeployCommand: npm run db:deploy
+    startCommand: npm run start:prod
+    healthCheckPath: /api/health/ready
+    autoDeployTrigger: off
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 15m
+      - key: AGENT_RECOVERY_ENCRYPTION_KEY
+        generateValue: true
+      - key: TLS_TERMINATED_AT_TRUSTED_EDGE
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false

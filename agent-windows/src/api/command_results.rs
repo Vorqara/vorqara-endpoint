@@ -25,25 +25,11 @@ pub async fn submit_command_result(
     api: &ApiClient,
     jwt: &str,
     command_id: &str,
-    success: bool,
-    unsupported: bool,
-    output: Option<serde_json::Value>,
-    error: Option<String>,
-    exit_code: Option<i32>,
+    request: &CommandResultRequest,
 ) -> Result<()> {
     let endpoint = format!("/endpoint-commands/{}/result", command_id);
-    let request = CommandResultRequest {
-        success,
-        unsupported,
-        output,
-        error,
-        exit_code,
-    };
-
-    api.post_authorized::<CommandResultRequest, serde_json::Value>(&endpoint, jwt, &request)
-        .await?;
-
-    Ok(())
+    api.post_authorized_no_response(&endpoint, jwt, request)
+        .await
 }
 
 #[cfg(test)]

@@ -127,7 +127,7 @@ export class HealthIntelligenceService {
       });
     }
 
-    if (!input.networkConnected) {
+    if (input.networkConnected === false) {
       healthScore -= 10;
 
       findings.push({
@@ -147,7 +147,7 @@ export class HealthIntelligenceService {
       });
     }
 
-    if (input.pendingRestart) {
+    if (input.pendingRestart === true) {
       healthScore -= 10;
 
       findings.push({

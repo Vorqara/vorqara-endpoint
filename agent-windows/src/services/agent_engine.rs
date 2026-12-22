@@ -1,8 +1,10 @@
 use anyhow::{Context, Result};
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
+use tokio::task::JoinError;
 use tokio::time::{interval, sleep};
 
 use crate::api::auth::{
@@ -27,17 +29,32 @@ pub struct AgentEngine;
 
 impl AgentEngine {
     pub async fn run() -> Result<()> {
+        Self::run_with_shutdown(std::future::pending::<()>()).await
+    }
+
+    pub async fn run_with_shutdown<F>(shutdown: F) -> Result<()>
+    where
+        F: Future<Output = ()>,
+    {
+        tokio::pin!(shutdown);
+
         log::info!("====================================");
         log::info!("Vorqara Endpoint Agent");
         log::info!("====================================");
 
-        let config = AgentConfig::load(None)?;
-        let api = ApiClient::new(&config.api_url, config.allow_insecure_http)?;
-        let mut identity = bootstrap(&api, &config).await?;
-        let access_token = if identity.pending_rotation_operation_id.is_some() {
-            resume_pending_rotation(&api, &config.identity_path, &mut identity).await?
-        } else {
-            authenticate_with_retry(&api, &identity.endpoint_id, &identity.device_secret).await?
+        let (config, api, identity, access_token) = tokio::select! {
+            _ = &mut shutdown => return Ok(()),
+            result = async {
+                let config = AgentConfig::load(None)?;
+                let api = ApiClient::new(&config.api_url, config.allow_insecure_http)?;
+                let mut identity = bootstrap(&api, &config).await?;
+                let access_token = if identity.pending_rotation_operation_id.is_some() {
+                    resume_pending_rotation(&api, &config.identity_path, &mut identity).await?
+                } else {
+                    authenticate_with_retry(&api, &identity.endpoint_id, &identity.device_secret).await?
+                };
+                Ok::<_, anyhow::Error>((config, api, identity, access_token))
+            } => result?,
         };
         let session = Arc::new(RwLock::new(AgentSession {
             identity,
@@ -69,12 +86,31 @@ impl AgentEngine {
         ));
 
         tokio::select! {
-            result = heartbeat_task => result.context("Heartbeat worker task failed")?,
-            result = health_task => result.context("Health worker task failed")?,
-            result = commands_task => result.context("Command worker task failed")?,
-            result = rotation_task => result.context("Credential rotation worker task failed")?,
+            _ = &mut shutdown => Ok(()),
+            result = heartbeat_task => worker_exit_result(result, "heartbeat"),
+            result = health_task => worker_exit_result(result, "health telemetry"),
+            result = commands_task => worker_exit_result(result, "command polling"),
+            result = rotation_task => worker_exit_result(result, "credential rotation"),
         }
     }
+}
+
+async fn refresh_access_token(api: &ApiClient, session: &Arc<RwLock<AgentSession>>) -> Result<()> {
+    let (endpoint_id, device_secret, previous_token) = {
+        let current = session.read().await;
+        (
+            current.identity.endpoint_id.clone(),
+            current.identity.device_secret.clone(),
+            current.access_token.clone(),
+        )
+    };
+
+    let replacement = authenticate_with_retry(api, &endpoint_id, &device_secret).await?;
+    let mut current = session.write().await;
+    if current.access_token == previous_token {
+        current.access_token = replacement;
+    }
+    Ok(())
 }
 
 async fn authenticate_with_retry(
@@ -121,7 +157,10 @@ async fn run_heartbeat_worker(
             send_single_heartbeat(&api, &current.identity.endpoint_id, &current.access_token).await
         {
             if is_authentication_error(&error) {
-                return Err(error).context("Backend rejected the endpoint's current credentials.");
+                drop(current);
+                refresh_access_token(&api, &session).await?;
+                log::info!("Agent access token refreshed after an authentication rejection.");
+                continue;
             }
             log::warn!(
                 "Heartbeat delivery failed: {}",
@@ -162,7 +201,10 @@ async fn run_health_worker(
         .await
         {
             if is_authentication_error(&error) {
-                return Err(error).context("Backend rejected the endpoint's current credentials.");
+                drop(current);
+                refresh_access_token(&api, &session).await?;
+                log::info!("Agent access token refreshed after an authentication rejection.");
+                continue;
             }
             log::warn!(
                 "Health telemetry submission failed: {}",
@@ -189,7 +231,10 @@ async fn run_command_worker(
                 .await
         {
             if is_authentication_error(&error) {
-                return Err(error).context("Backend rejected the endpoint's current credentials.");
+                drop(current);
+                refresh_access_token(&api, &session).await?;
+                log::info!("Agent access token refreshed after an authentication rejection.");
+                continue;
             }
             log::warn!(
                 "Pending command processing failed: {}",
@@ -351,4 +396,16 @@ async fn persist_and_complete_rotation(
     save_identity(identity_path, identity)
         .context("Final credential identity could not be stored securely.")?;
     Ok(access_token)
+}
+
+fn worker_exit_result(
+    result: std::result::Result<Result<()>, JoinError>,
+    worker: &str,
+) -> Result<()> {
+    match result {
+        Ok(Ok(())) => anyhow::bail!("The {worker} worker exited unexpectedly."),
+        Ok(Err(error)) => Err(error).with_context(|| format!("The {worker} worker failed")),
+        Err(error) => Err(error)
+            .with_context(|| format!("The {worker} worker task panicked or was cancelled")),
+    }
 }

@@ -52,11 +52,13 @@ export class CalculateHealthDto {
   @IsBoolean()
   agentRunning: boolean;
 
-  @ApiProperty({ example: true })
+  @ApiProperty({ example: true, required: false, nullable: true })
   @IsBoolean()
-  networkConnected: boolean;
+  @IsOptional()
+  networkConnected?: boolean | null;
 
-  @ApiProperty({ example: false })
+  @ApiProperty({ example: false, required: false, nullable: true })
   @IsBoolean()
-  pendingRestart: boolean;
+  @IsOptional()
+  pendingRestart?: boolean | null;
 }

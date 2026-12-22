@@ -38,7 +38,7 @@ export class SubmitHealthDto {
   @IsOptional()
   secureBootEnabled?: boolean;
 
-  @ApiProperty({ example: true, description: 'Whether TPM 2.0 is present and enabled' })
+  @ApiProperty({ example: true, description: 'Whether a TPM is present and enabled' })
   @IsBoolean()
   @IsOptional()
   tpmEnabled?: boolean;
@@ -47,11 +47,13 @@ export class SubmitHealthDto {
   @IsBoolean()
   agentRunning: boolean;
 
-  @ApiProperty({ example: true, description: 'Whether network connection is active' })
+  @ApiProperty({ example: true, required: false, nullable: true, description: 'Whether at least one non-loopback network adapter is operational; null means the state is unavailable' })
   @IsBoolean()
-  networkConnected: boolean;
+  @IsOptional()
+  networkConnected?: boolean | null;
 
-  @ApiProperty({ example: false, description: 'Whether system restart is pending' })
+  @ApiProperty({ example: false, required: false, nullable: true, description: 'Whether Windows reports a pending restart; null means the registry signals are unavailable' })
   @IsBoolean()
-  pendingRestart: boolean;
+  @IsOptional()
+  pendingRestart?: boolean | null;
 }

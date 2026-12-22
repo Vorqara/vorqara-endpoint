@@ -4,6 +4,9 @@ import {
   Injectable,
   NotImplementedException,
   NotFoundException,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
 } from '@nestjs/common';
 
 import { EndpointStatus, Prisma, SecurityAuditOutcome } from '@prisma/client';
@@ -22,8 +25,44 @@ import {
 } from '../../common/endpoint-identifiers';
 
 @Injectable()
-export class EndpointsService {
+export class EndpointsService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(EndpointsService.name);
+  private offlineSweepTimer?: NodeJS.Timeout;
+  private readonly offlineAfterMs = 5 * 60 * 1000;
+
   constructor(private readonly prisma: PrismaService) {}
+
+  onModuleInit() {
+    void this.markStaleEndpointsOffline().catch((error: unknown) => {
+      this.logger.error(
+        `Initial stale endpoint sweep failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
+    });
+    this.offlineSweepTimer = setInterval(() => {
+      void this.markStaleEndpointsOffline().catch((error: unknown) => {
+        this.logger.error(
+          `Stale endpoint sweep failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+        );
+      });
+    }, 30_000);
+    this.offlineSweepTimer.unref();
+  }
+
+  onModuleDestroy() {
+    if (this.offlineSweepTimer) clearInterval(this.offlineSweepTimer);
+  }
+
+  async markStaleEndpointsOffline(now = new Date()) {
+    const cutoff = new Date(now.getTime() - this.offlineAfterMs);
+    return this.prisma.endpoint.updateMany({
+      where: {
+        connectivityStatus: 'ONLINE',
+        status: { not: EndpointStatus.RETIRED },
+        OR: [{ lastSeenAt: null }, { lastSeenAt: { lt: cutoff } }],
+      },
+      data: { connectivityStatus: 'OFFLINE' },
+    });
+  }
 
   async findAll(organizationId: string) {
     return this.prisma.endpoint.findMany({

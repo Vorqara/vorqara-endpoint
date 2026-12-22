@@ -57,7 +57,7 @@ export function fixtureEmail(
   harness: IntegrationHarness,
   name: string,
 ): string {
-  return `${harness.idPrefix}.${name}@example.invalid`;
+  return `${harness.runId.slice(0, 12)}.${name}@example.com`;
 }
 
 export async function createIntegrationHarness(
@@ -157,13 +157,15 @@ async function assertDatabaseIdentity(prisma: PrismaService): Promise<void> {
     );
   }
 
+  const databaseName = identity[0]?.databaseName ?? 'unavailable';
+  const serverVersion = identity[0]?.serverVersion ?? 'unavailable';
   if (
     identity.length !== 1 ||
-    identity[0].databaseName !== 'vorqara_rehearsal' ||
-    identity[0].serverVersion !== '17.12'
+    databaseName !== 'vorqara_rehearsal' ||
+    !/^17\.12(?:\s|$)/.test(serverVersion)
   ) {
     throw new Error(
-      'PostgreSQL identity verification failed; expected vorqara_rehearsal on PostgreSQL 17.12.',
+      `PostgreSQL identity verification failed; received database ${databaseName} on server version ${serverVersion}; expected vorqara_rehearsal on PostgreSQL 17.12.`,
     );
   }
 
@@ -182,9 +184,9 @@ async function assertDatabaseIdentity(prisma: PrismaService): Promise<void> {
     );
   }
 
-  if (migrationRows.length !== 1 || migrationRows[0].migrationCount !== 15) {
+  if (migrationRows.length !== 1 || migrationRows[0].migrationCount !== 16) {
     throw new Error(
-      'Migration verification failed; expected exactly 15 successfully applied migrations.',
+      'Migration verification failed; expected exactly 16 successfully applied migrations.',
     );
   }
 }
