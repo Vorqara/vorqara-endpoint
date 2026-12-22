@@ -217,8 +217,8 @@ export interface CalculateHealthInput {
   secureBootEnabled: boolean | null;
   tpmEnabled: boolean | null;
   agentRunning: boolean;
-  networkConnected: boolean;
-  pendingRestart: boolean;
+  networkConnected: boolean | null;
+  pendingRestart: boolean | null;
 }
 
 export interface Finding {
