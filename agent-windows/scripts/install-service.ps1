@@ -23,7 +23,17 @@ $apiValue = $apiUri.AbsoluteUri.TrimEnd('/')
 Set-Content -LiteralPath $configPath -Value "VORQARA_API_URL=$apiValue" -Encoding ascii
 & "$env:SystemRoot\System32\icacls.exe" $configPath /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
 if ($LASTEXITCODE -ne 0) { Remove-Item -LiteralPath $configPath -Force -ErrorAction SilentlyContinue; throw 'Could not restrict the service configuration file to LocalSystem and local Administrators.' }
-$binaryCommand = '"' + $resolvedBinary + '"'
+$installDirectory = Join-Path $env:ProgramFiles 'Vorqara\Endpoint'
+New-Item -ItemType Directory -Path $installDirectory -Force | Out-Null
+$installedBinary = Join-Path $installDirectory 'agent-windows.exe'
+if ($resolvedBinary -ne $installedBinary) {
+    Copy-Item -LiteralPath $resolvedBinary -Destination $installedBinary -Force
+}
+& "$env:SystemRoot\System32\icacls.exe" $installDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /T /C | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw 'Could not secure the service installation directory against modification by standard users.'
+}
+$binaryCommand = '"' + $installedBinary + '"'
 New-Service -Name $serviceName -DisplayName 'Vorqara Endpoint Agent' -BinaryPathName $binaryCommand -StartupType Automatic -Description 'Vorqara Windows endpoint security agent.' | Out-Null
 & "$env:SystemRoot\System32\sc.exe" failure $serviceName reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not configure automatic service recovery.' }

@@ -15,3 +15,8 @@ $programData = [Environment]::GetFolderPath('CommonApplicationData')
 $configPath = Join-Path (Join-Path $programData 'Vorqara\Endpoint') 'agent.env'
 if (Test-Path -LiteralPath $configPath) { Remove-Item -LiteralPath $configPath -Force }
 Write-Host 'Vorqara Endpoint Agent service removed. The encrypted endpoint identity was preserved.'
+
+$installDirectory = Join-Path $env:ProgramFiles 'Vorqara\Endpoint'
+if (Test-Path -LiteralPath $installDirectory) {
+    Remove-Item -LiteralPath $installDirectory -Recurse -Force
+}

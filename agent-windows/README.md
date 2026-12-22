@@ -40,7 +40,7 @@ From an elevated PowerShell session, run:
 .\scripts\install-service.ps1 -BinaryPath .\target\release\agent-windows.exe -ApiUrl 'https://YOUR-API-HOST/api'
 \`\`\`
 
-The installer requires an existing encrypted endpoint identity. It creates a protected agent.env containing only the API URL, installs the service under LocalSystem, configures automatic startup and restart-on-failure, and starts the service. The DPAPI identity is machine-protected and its file ACL grants LocalSystem and Administrators access.
+The installer requires an existing encrypted endpoint identity. It creates a protected agent.env containing only the API URL, copies the executable into a protected Program Files directory, grants standard users read/execute but not write access, installs the service under LocalSystem, configures automatic startup and restart-on-failure, and starts the service. The DPAPI identity is machine-protected and its file ACL grants LocalSystem and Administrators access.
 
 The executable detects Service Control Manager startup and reports service status. When launched manually, it falls back to console mode. Stop and shutdown requests are passed to the async workers so they can exit cleanly.
 
