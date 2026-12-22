@@ -78,6 +78,27 @@ impl AgentEngine {
     }
 }
 
+async fn refresh_access_token(
+    api: &ApiClient,
+    session: &Arc<RwLock<AgentSession>>,
+) -> Result<()> {
+    let (endpoint_id, device_secret, previous_token) = {
+        let current = session.read().await;
+        (
+            current.identity.endpoint_id.clone(),
+            current.identity.device_secret.clone(),
+            current.access_token.clone(),
+        )
+    };
+
+    let replacement = authenticate_with_retry(api, &endpoint_id, &device_secret).await?;
+    let mut current = session.write().await;
+    if current.access_token == previous_token {
+        current.access_token = replacement;
+    }
+    Ok(())
+}
+
 async fn authenticate_with_retry(
     api: &ApiClient,
     endpoint_id: &str,
@@ -122,7 +143,10 @@ async fn run_heartbeat_worker(
             send_single_heartbeat(&api, &current.identity.endpoint_id, &current.access_token).await
         {
             if is_authentication_error(&error) {
-                return Err(error).context("Backend rejected the endpoint's current credentials.");
+                drop(current);
+                refresh_access_token(&api, &session).await?;
+                log::info!("Agent access token refreshed after an authentication rejection.");
+                continue;
             }
             log::warn!(
                 "Heartbeat delivery failed: {}",
@@ -361,8 +385,7 @@ fn worker_exit_result(
     match result {
         Ok(Ok(())) => anyhow::bail!("The {worker} worker exited unexpectedly."),
         Ok(Err(error)) => Err(error).with_context(|| format!("The {worker} worker failed")),
-        Err(error) => Err(error).with_context(|| {
-            format!("The {worker} worker task panicked or was cancelled")
-        }),
+        Err(error) => Err(error)
+            .with_context(|| format!("The {worker} worker task panicked or was cancelled")),
     }
 }

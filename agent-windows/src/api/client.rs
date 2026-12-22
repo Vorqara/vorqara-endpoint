@@ -1,6 +1,7 @@
 use anyhow::Result;
 use reqwest::{Client, redirect::Policy};
 use serde::{Serialize, de::DeserializeOwned};
+use std::time::Duration;
 
 use crate::config::config::normalize_api_url;
 
@@ -16,6 +17,8 @@ impl ApiClient {
         let client = Client::builder()
             .redirect(Policy::none())
             .https_only(!allow_insecure_http)
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(30))
             .build()?;
 
         Ok(Self {

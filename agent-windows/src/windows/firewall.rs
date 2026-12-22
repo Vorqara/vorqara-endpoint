@@ -22,7 +22,9 @@ pub fn firewall_enabled() -> Result<bool> {
         if state.eq_ignore_ascii_case("False") {
             all_enabled = false;
         } else if !state.eq_ignore_ascii_case("True") {
-            return Err(anyhow!("Windows Firewall returned an unrecognised profile state."));
+            return Err(anyhow!(
+                "Windows Firewall returned an unrecognised profile state."
+            ));
         }
     }
 
