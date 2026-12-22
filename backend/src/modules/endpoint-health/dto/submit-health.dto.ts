@@ -38,7 +38,7 @@ export class SubmitHealthDto {
   @IsOptional()
   secureBootEnabled?: boolean;
 
-  @ApiProperty({ example: true, description: 'Whether TPM 2.0 is present and enabled' })
+  @ApiProperty({ example: true, description: 'Whether a TPM is present and enabled' })
   @IsBoolean()
   @IsOptional()
   tpmEnabled?: boolean;
