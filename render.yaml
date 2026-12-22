@@ -5,7 +5,7 @@ services:
     plan: 0.5c-512mb
     region: frankfurt
     rootDir: backend
-    branch: work/windows-beta-hardening
+    branch: beta-completion
     buildCommand: npm ci --include=dev && npm run db:generate && npm run db:preflight:static && npm run build
     preDeployCommand: npm run db:deploy
     startCommand: npm run start:prod
