@@ -23,6 +23,20 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: vorqara_rehearsal
+        ports:
+          - 55439:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d vorqara_rehearsal"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -44,6 +58,14 @@ jobs:
         run: npm run build
       - name: Check migration preflight
         run: npm run db:preflight:static
+      - name: Apply migrations to disposable PostgreSQL
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:55439/vorqara_rehearsal
+        run: npx prisma migrate deploy
+      - name: Run PostgreSQL integration tests
+        env:
+          INTEGRATION_DATABASE_URL: postgresql://ci:ci@127.0.0.1:55439/vorqara_rehearsal
+        run: npm run test:integration -- --runInBand
 
   frontend:
     name: Dashboard lint and build

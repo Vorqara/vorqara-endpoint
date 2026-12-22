@@ -182,9 +182,9 @@ async function assertDatabaseIdentity(prisma: PrismaService): Promise<void> {
     );
   }
 
-  if (migrationRows.length !== 1 || migrationRows[0].migrationCount !== 15) {
+  if (migrationRows.length !== 1 || migrationRows[0].migrationCount !== 16) {
     throw new Error(
-      'Migration verification failed; expected exactly 15 successfully applied migrations.',
+      'Migration verification failed; expected exactly 16 successfully applied migrations.',
     );
   }
 }
