@@ -19,7 +19,6 @@ fn is_protected_process(name: &str) -> bool {
             | "lsass.exe"
             | "winlogon.exe"
             | "svchost.exe"
-            | "winlogon.exe"
             | "msmpeng.exe"
             | "nissrv.exe"
             | "senseir.exe"
@@ -73,7 +72,7 @@ pub async fn execute_command(command: &EndpointCommand) -> Result<Value> {
             }
 
             let output = std::process::Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .args(["/PID", &pid.to_string(), "/F"])
                 .output()?;
             if !output.status.success() {
                 let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();

@@ -96,6 +96,24 @@ describe('EndpointsService', () => {
     );
   });
 
+  it('marks endpoints offline after five minutes without a heartbeat without changing lifecycle status', async () => {
+    const now = new Date('2026-12-22T12:00:00.000Z');
+
+    await service.markStaleEndpointsOffline(now);
+
+    expect(prisma.endpoint.updateMany).toHaveBeenCalledWith({
+      where: {
+        connectivityStatus: 'ONLINE',
+        status: { not: EndpointStatus.RETIRED },
+        OR: [
+          { lastSeenAt: null },
+          { lastSeenAt: { lt: new Date('2026-12-22T11:55:00.000Z') } },
+        ],
+      },
+      data: { connectivityStatus: 'OFFLINE' },
+    });
+  });
+
   it('heartbeat updates connectivity without changing the administrative status', async () => {
     prisma.endpoint.findFirst.mockResolvedValue(sampleEndpoint);
     prisma.endpoint.updateMany.mockResolvedValue({ count: 1 });
