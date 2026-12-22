@@ -66,9 +66,14 @@ pub async fn execute_command(command: &EndpointCommand) -> Result<Value> {
             let target = list_processes()
                 .into_iter()
                 .find(|process| process.pid == pid as u32)
-                .ok_or_else(|| anyhow::anyhow!("Process {pid} no longer exists or is not visible."))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Process {pid} no longer exists or is not visible.")
+                })?;
             if is_protected_process(&target.name) {
-                bail!("Termination of protected Windows process '{}' is blocked.", target.name);
+                bail!(
+                    "Termination of protected Windows process '{}' is blocked.",
+                    target.name
+                );
             }
 
             let output = std::process::Command::new("taskkill")

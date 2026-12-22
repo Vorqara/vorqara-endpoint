@@ -78,10 +78,7 @@ impl AgentEngine {
     }
 }
 
-async fn refresh_access_token(
-    api: &ApiClient,
-    session: &Arc<RwLock<AgentSession>>,
-) -> Result<()> {
+async fn refresh_access_token(api: &ApiClient, session: &Arc<RwLock<AgentSession>>) -> Result<()> {
     let (endpoint_id, device_secret, previous_token) = {
         let current = session.read().await;
         (
