@@ -20,6 +20,14 @@ import { HealthModule } from './modules/health/health.module';
 import { SecurityIntelligenceModule } from './modules/security-intelligence/security-intelligence.module';
 import { validateStartupEnvironment } from './config/environment.validation';
 
+Object.defineProperty(BigInt.prototype, 'toJSON', {
+  configurable: true,
+  writable: true,
+  value: function (this: bigint) {
+    return Number(this);
+  },
+});
+
 @Module({
   imports: [
     ConfigModule.forRoot({

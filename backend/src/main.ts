@@ -5,11 +5,6 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
 import { AppModule } from './app.module';
 
-// Patch BigInt serialization for JSON responses across the platform
-(BigInt.prototype as any).toJSON = function () {
-  return Number(this);
-};
-
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
