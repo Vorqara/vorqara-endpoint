@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 
 use sysinfo::{Disks, System};
 
+use crate::device::network::network_connected;
+use crate::windows::pending_restart::pending_restart;
 use crate::windows::{
     bitlocker::bitlocker_enabled, defender::defender_enabled, firewall::firewall_enabled,
     secure_boot::secure_boot_enabled, tpm::tpm_enabled,
@@ -95,11 +97,9 @@ pub fn collect_health() -> Result<SystemHealth> {
 
         agent_running: true,
 
-        // Not yet collected reliably on every supported Windows build. Unknown is not healthy.
-        network_connected: None,
+        network_connected: network_connected().ok(),
 
-        // Pending-restart detection is not implemented; report unknown rather than false.
-        pending_restart: None,
+        pending_restart: pending_restart().ok(),
     })
 }
 

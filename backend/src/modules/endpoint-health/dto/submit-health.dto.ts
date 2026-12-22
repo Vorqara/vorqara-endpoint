@@ -47,12 +47,12 @@ export class SubmitHealthDto {
   @IsBoolean()
   agentRunning: boolean;
 
-  @ApiProperty({ example: true, required: false, nullable: true, description: 'Whether network connection is active; null means the agent could not determine the state' })
+  @ApiProperty({ example: true, required: false, nullable: true, description: 'Whether at least one non-loopback network adapter is operational; null means the state is unavailable' })
   @IsBoolean()
   @IsOptional()
   networkConnected?: boolean | null;
 
-  @ApiProperty({ example: false, required: false, nullable: true, description: 'Whether system restart is pending; null means the agent does not collect this state' })
+  @ApiProperty({ example: false, required: false, nullable: true, description: 'Whether Windows reports a pending restart; null means the registry signals are unavailable' })
   @IsBoolean()
   @IsOptional()
   pendingRestart?: boolean | null;
