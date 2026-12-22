@@ -7,6 +7,28 @@ use crate::windows::powershell;
 use super::process_list::list_processes;
 use super::system_info::get_system_information;
 
+fn is_protected_process(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "system"
+            | "registry"
+            | "smss.exe"
+            | "csrss.exe"
+            | "wininit.exe"
+            | "services.exe"
+            | "lsass.exe"
+            | "winlogon.exe"
+            | "svchost.exe"
+            | "winlogon.exe"
+            | "msmpeng.exe"
+            | "nissrv.exe"
+            | "senseir.exe"
+            | "sensece.exe"
+            | "securityhealthservice.exe"
+            | "wdnisvc.exe"
+    )
+}
+
 pub async fn execute_command(command: &EndpointCommand) -> Result<Value> {
     match command.command.as_str() {
         // -------------------------------
@@ -38,17 +60,31 @@ pub async fn execute_command(command: &EndpointCommand) -> Result<Value> {
             if pid == 0 || pid > u32::MAX as u64 {
                 bail!("process.terminate requires a valid 32-bit process id");
             }
+            if pid == std::process::id() as u64 {
+                bail!("The Vorqara Endpoint Agent process cannot terminate itself.");
+            }
+
+            let target = list_processes()
+                .into_iter()
+                .find(|process| process.pid == pid as u32)
+                .ok_or_else(|| anyhow::anyhow!("Process {pid} no longer exists or is not visible."))?;
+            if is_protected_process(&target.name) {
+                bail!("Termination of protected Windows process '{}' is blocked.", target.name);
+            }
 
             let output = std::process::Command::new("taskkill")
                 .args(["/PID", &pid.to_string(), "/T", "/F"])
                 .output()?;
+            if !output.status.success() {
+                let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                bail!("Windows refused to terminate process {pid}: {detail}");
+            }
 
             Ok(json!({
                 "pid": pid,
-                "terminated": output.status.success(),
-                "exitCode": output.status.code(),
-                "stdout": String::from_utf8_lossy(&output.stdout).trim(),
-                "stderr": String::from_utf8_lossy(&output.stderr).trim()
+                "processName": target.name,
+                "terminated": true,
+                "exitCode": 0
             }))
         }
 
@@ -99,6 +135,13 @@ pub async fn execute_command(command: &EndpointCommand) -> Result<Value> {
 mod tests {
     use super::execute_command;
     use crate::api::commands::EndpointCommand;
+
+    #[test]
+    fn protected_windows_processes_are_never_eligible_for_termination() {
+        assert!(super::is_protected_process("lsass.exe"));
+        assert!(super::is_protected_process("MsMpEng.exe"));
+        assert!(!super::is_protected_process("notepad.exe"));
+    }
 
     #[tokio::test]
     async fn remediation_commands_are_explicitly_unsupported() {

@@ -187,7 +187,10 @@ async fn run_health_worker(
         .await
         {
             if is_authentication_error(&error) {
-                return Err(error).context("Backend rejected the endpoint's current credentials.");
+                drop(current);
+                refresh_access_token(&api, &session).await?;
+                log::info!("Agent access token refreshed after an authentication rejection.");
+                continue;
             }
             log::warn!(
                 "Health telemetry submission failed: {}",
@@ -214,7 +217,10 @@ async fn run_command_worker(
                 .await
         {
             if is_authentication_error(&error) {
-                return Err(error).context("Backend rejected the endpoint's current credentials.");
+                drop(current);
+                refresh_access_token(&api, &session).await?;
+                log::info!("Agent access token refreshed after an authentication rejection.");
+                continue;
             }
             log::warn!(
                 "Pending command processing failed: {}",
