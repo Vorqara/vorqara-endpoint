@@ -2,8 +2,11 @@ import axios from "axios";
 
 export * from "./types";
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:3000/api";
+// Hosted previews must never send API requests to a developer's localhost.
+// Set NEXT_PUBLIC_API_URL to the deployed API origin plus /api when available.
+// Until then, use the same-origin /api path so the preview fails locally and
+// predictably instead of targeting a machine that is not the user's browser.
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL?.trim() || "/api";
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
