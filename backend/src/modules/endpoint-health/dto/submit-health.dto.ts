@@ -47,11 +47,13 @@ export class SubmitHealthDto {
   @IsBoolean()
   agentRunning: boolean;
 
-  @ApiProperty({ example: true, description: 'Whether network connection is active' })
+  @ApiProperty({ example: true, required: false, nullable: true, description: 'Whether network connection is active; null means the agent could not determine the state' })
   @IsBoolean()
-  networkConnected: boolean;
+  @IsOptional()
+  networkConnected?: boolean | null;
 
-  @ApiProperty({ example: false, description: 'Whether system restart is pending' })
+  @ApiProperty({ example: false, required: false, nullable: true, description: 'Whether system restart is pending; null means the agent does not collect this state' })
   @IsBoolean()
-  pendingRestart: boolean;
+  @IsOptional()
+  pendingRestart?: boolean | null;
 }

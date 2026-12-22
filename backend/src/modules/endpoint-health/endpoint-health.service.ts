@@ -32,8 +32,8 @@ export class EndpointHealthService {
       tpmEnabled?: boolean;
 
       agentRunning: boolean;
-      networkConnected: boolean;
-      pendingRestart: boolean;
+      networkConnected?: boolean | null;
+      pendingRestart?: boolean | null;
     },
   ) {
     const endpoint = await this.prisma.endpoint.findFirst({
@@ -61,8 +61,8 @@ export class EndpointHealthService {
       secureBootEnabled: data.secureBootEnabled,
       tpmEnabled: data.tpmEnabled,
       agentRunning: data.agentRunning,
-      networkConnected: data.networkConnected,
-      pendingRestart: data.pendingRestart,
+      networkConnected: data.networkConnected ?? null,
+      pendingRestart: data.pendingRestart ?? null,
     });
 
     const riskScore = Math.max(0, 100 - intelligence.securityScore);
@@ -87,8 +87,8 @@ export class EndpointHealthService {
         tpmEnabled: data.tpmEnabled,
 
         agentRunning: data.agentRunning,
-        networkConnected: data.networkConnected,
-        pendingRestart: data.pendingRestart,
+        networkConnected: data.networkConnected ?? null,
+        pendingRestart: data.pendingRestart ?? null,
 
         healthScore: intelligence.healthScore,
         securityScore: intelligence.securityScore,

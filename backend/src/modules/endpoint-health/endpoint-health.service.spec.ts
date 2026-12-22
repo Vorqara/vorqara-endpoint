@@ -43,6 +43,36 @@ describe('EndpointHealthService lifecycle boundaries', () => {
     expect(prisma.endpoint.update).not.toHaveBeenCalled();
   });
 
+  it('preserves unknown network and restart states as null without penalising health', async () => {
+    prisma.endpoint.findFirst.mockResolvedValue({
+      id: 'endpoint-1',
+      status: EndpointStatus.ACTIVE,
+    });
+
+    await service.upsertHealth('endpoint-1', 'org-1', {
+      ...health,
+      networkConnected: null,
+      pendingRestart: null,
+    });
+
+    expect(prisma.endpointHealth.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          networkConnected: null,
+          pendingRestart: null,
+          healthScore: 100,
+          securityScore: 100,
+        }),
+        update: expect.objectContaining({
+          networkConnected: null,
+          pendingRestart: null,
+          healthScore: 100,
+          securityScore: 100,
+        }),
+      }),
+    );
+  });
+
   it('rejects health telemetry for retired endpoints', async () => {
     prisma.endpoint.findFirst.mockResolvedValue(null);
 

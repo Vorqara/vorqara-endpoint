@@ -328,9 +328,9 @@ model EndpointHealth {
 
   agentRunning Boolean @default(true)
 
-  networkConnected Boolean @default(true)
+  networkConnected Boolean?
 
-  pendingRestart Boolean @default(false)
+  pendingRestart Boolean?
 
   healthScore Int @default(100)
 

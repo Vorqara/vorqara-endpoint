@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
+use tokio::task::JoinError;
 use tokio::time::{interval, sleep};
 
 use crate::api::auth::{
@@ -69,10 +70,10 @@ impl AgentEngine {
         ));
 
         tokio::select! {
-            result = heartbeat_task => result.context("Heartbeat worker task failed")?,
-            result = health_task => result.context("Health worker task failed")?,
-            result = commands_task => result.context("Command worker task failed")?,
-            result = rotation_task => result.context("Credential rotation worker task failed")?,
+            result = heartbeat_task => worker_exit_result(result, "heartbeat"),
+            result = health_task => worker_exit_result(result, "health telemetry"),
+            result = commands_task => worker_exit_result(result, "command polling"),
+            result = rotation_task => worker_exit_result(result, "credential rotation"),
         }
     }
 }
@@ -351,4 +352,12 @@ async fn persist_and_complete_rotation(
     save_identity(identity_path, identity)
         .context("Final credential identity could not be stored securely.")?;
     Ok(access_token)
+}
+
+fn worker_exit_result(result: std::result::Result<Result<()>, JoinError>, worker: &str) -> Result<()> {
+    match result {
+        Ok(Ok(())) => anyhow::bail!("The {worker} worker exited unexpectedly."),
+        Ok(Err(error)) => Err(error).with_context(|| format!("The {worker} worker failed")),
+        Err(error) => Err(error).with_context(|| format!("The {worker} worker task panicked or was cancelled")),
+    }
 }

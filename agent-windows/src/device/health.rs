@@ -32,9 +32,9 @@ pub struct SystemHealth {
 
     pub agent_running: bool,
 
-    pub network_connected: bool,
+    pub network_connected: Option<bool>,
 
-    pub pending_restart: bool,
+    pub pending_restart: Option<bool>,
 }
 
 pub fn collect_health() -> Result<SystemHealth> {
@@ -95,9 +95,11 @@ pub fn collect_health() -> Result<SystemHealth> {
 
         agent_running: true,
 
-        network_connected: true,
+        // Not yet collected reliably on every supported Windows build. Unknown is not healthy.
+        network_connected: None,
 
-        pending_restart: false,
+        // Pending-restart detection is not implemented; report unknown rather than false.
+        pending_restart: None,
     })
 }
 
