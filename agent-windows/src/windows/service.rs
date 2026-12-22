@@ -73,7 +73,7 @@ fn run_console() -> Result<()> {
         .enable_all()
         .build()
         .context("Failed to create the Vorqara agent runtime.")?;
-    runtime.block_on(AgentEngine::run())
+    runtime.block_on(crate::services::runtime::start_agent())
 }
 
 #[cfg(windows)]
