@@ -1,4 +1,4 @@
-import axios from "axios";
+import axios, { AxiosError, AxiosHeaders } from "axios";\nimport { previewDataForUrl } from "@/lib/preview/preview-data";
 
 export * from "./types";
 
