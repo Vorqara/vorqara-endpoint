@@ -234,7 +234,7 @@ const PREVIEW_AUDIT_EVENTS = [
 ];
 
 export function previewDataForUrl(url: string): unknown {
-  const path = url.split("?")[0].replace(/^\\/api(?=\\/)/, "");
+  const path = url.split("?")[0].replace(/^\/api(?=\/)/, "");
   if (path === "/endpoints/dashboard/summary") {
     return {
       totalEndpoints: 3,
@@ -247,11 +247,11 @@ export function previewDataForUrl(url: string): unknown {
   }
   if (path === "/endpoints") return PREVIEW_ENDPOINTS;
   if (path === "/endpoint-health") return PREVIEW_HEALTH;
-  if (/^\\/organizations\\/[^/]+\\/enrollment-tokens$/.test(path)) {
+  if (/^\/organizations\/[^/]+\/enrollment-tokens$/.test(path)) {
     return PREVIEW_ENROLLMENT_TOKENS;
   }
   if (path === "/users") return [PREVIEW_USER];
-  if (/^\\/organizations\\/[^/]+\\/invitations$/.test(path)) {
+  if (/^\/organizations\/[^/]+\/invitations$/.test(path)) {
     return PREVIEW_INVITATIONS;
   }
   if (path === "/security-audit") return PREVIEW_AUDIT_EVENTS;
