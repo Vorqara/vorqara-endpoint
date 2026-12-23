@@ -16,7 +16,7 @@ function DashboardLayoutContent({
 }: {
   children: React.ReactNode;
 }) {
-  const { loadingAuth, loadingOrgs, organizations, orgError, user } = useDashboard();
+  const { loadingAuth, loadingOrgs, organizations, orgError, user, signOut } = useDashboard();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // 1. Session verification loading state
@@ -61,6 +61,13 @@ function DashboardLayoutContent({
           <p className="mt-3 text-sm leading-6 text-slate-400">
             Your account is not currently a member of an organisation. Contact your platform administrator for an invitation.
           </p>
+          <button
+            type="button"
+            onClick={signOut}
+            className="mt-6 rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300 transition hover:bg-slate-800 hover:text-white"
+          >
+            Sign out
+          </button>
         </div>
       </div>
     );
