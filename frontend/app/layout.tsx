@@ -24,11 +24,11 @@ export const metadata: Metadata = {
   icons: {
     icon: [
       {
-        url: "/brand/favicon/vorqara-favicon-32.svg",
+        url: "/brand/endpoint/endpoint-app-icon.svg",
         type: "image/svg+xml",
       },
     ],
-    shortcut: "/brand/favicon/vorqara-favicon-32.svg",
+    shortcut: "/brand/endpoint/endpoint-app-icon.svg",
   },
 };
 
