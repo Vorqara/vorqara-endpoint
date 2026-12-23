@@ -7,7 +7,7 @@ services:
     rootDir: backend
     branch: beta-completion
     buildCommand: npm ci --include=dev && npm run db:generate && npm run db:preflight:static && npm run build
-    preDeployCommand: npm run db:deploy
+    preDeployCommand: npm run db:deploy && npm run seed
     startCommand: npm run start:prod
     healthCheckPath: /api/health/ready
     autoDeployTrigger: off
@@ -25,4 +25,8 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: ALLOWED_ORIGINS
+        sync: false
+      - key: INITIAL_ADMIN_EMAIL
+        sync: false
+      - key: INITIAL_ADMIN_PASSWORD
         sync: false
