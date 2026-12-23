@@ -25,8 +25,8 @@ function DashboardLayoutContent({
         <div className="flex flex-col items-center gap-4">
           <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-[#0F172A] border border-slate-800 shadow-xl shadow-[#2563EB]/10">
             <Image
-              src="/brand/icon/vorqara-icon-white.svg"
-              alt="Vorqara"
+              src="/brand/endpoint/endpoint-app-icon.svg"
+              alt="Vorqara Endpoint"
               width={32}
               height={32}
               className="h-8 w-8 animate-pulse"
