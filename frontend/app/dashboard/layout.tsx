@@ -9,13 +9,14 @@ import {
 } from "@/lib/context/dashboard-context";
 import { Sidebar } from "@/components/dashboard/sidebar";
 import { Header } from "@/components/dashboard/header";
+import { FirstOrganizationSetup } from "@/components/dashboard/first-organization-setup";
 
 function DashboardLayoutContent({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const { loadingAuth } = useDashboard();
+  const { loadingAuth, loadingOrgs, organizations, orgError, user } = useDashboard();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // 1. Session verification loading state
@@ -47,6 +48,24 @@ function DashboardLayoutContent({
   }
 
   // 2. Authenticated Dashboard Shell
+  // A newly seeded platform administrator has no tenant until the first one is created.
+  if (!loadingOrgs && !orgError && organizations.length === 0) {
+    if (user?.role === "SUPER_ADMIN") {
+      return <FirstOrganizationSetup />;
+    }
+
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0B1120] px-6 text-center text-slate-200">
+        <div className="max-w-md rounded-2xl border border-slate-800 bg-[#0F172A] p-8">
+          <h1 className="text-lg font-semibold text-white">No organisation assigned</h1>
+          <p className="mt-3 text-sm leading-6 text-slate-400">
+            Your account is not currently a member of an organisation. Contact your platform administrator for an invitation.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-screen overflow-hidden bg-[#0B1120]">
       {/* Desktop Persistent Sidebar */}
