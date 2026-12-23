@@ -117,6 +117,15 @@ function DashboardLayoutContent({
 
         <main className="flex-1 overflow-y-auto bg-[#0B1120] p-4 sm:p-6 lg:p-8">
           <div className="mx-auto max-w-7xl">
+            {process.env.NEXT_PUBLIC_DASHBOARD_PREVIEW === "true" && (
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+                <div>
+                  <span className="font-semibold tracking-wide">READ-ONLY PREVIEW</span>
+                  <span className="ml-2 text-amber-100/80">Synthetic sample data · No live backend connected · Changes are disabled</span>
+                </div>
+                <span className="rounded-md border border-amber-400/30 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider">Demo environment</span>
+              </div>
+            )}
             {children}
           </div>
         </main>
