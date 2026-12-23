@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - beta-completion
-      - work/windows-beta-hardening
+      - work/**
   pull_request:
     branches:
       - beta-completion

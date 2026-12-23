@@ -45,13 +45,13 @@ export function DashboardProvider({
   const router = useRouter();
   const queryClient = useQueryClient();
 
-  const [user, setUser] = useState<User | null>(null);
-  const [organizations, setOrganizations] = useState<Organization[]>([]);
-  const [activeOrg, setActiveOrg] = useState<Organization | null>(null);
-  const [activeOrgId, setActiveOrgIdState] = useState<string | null>(null);
+  const [user, setUser] = useState<User | null>(PREVIEW_MODE ? PREVIEW_USER : null);
+  const [organizations, setOrganizations] = useState<Organization[]>(PREVIEW_MODE ? [PREVIEW_ORGANIZATION] : []);
+  const [activeOrg, setActiveOrg] = useState<Organization | null>(PREVIEW_MODE ? PREVIEW_ORGANIZATION : null);
+  const [activeOrgId, setActiveOrgIdState] = useState<string | null>(PREVIEW_MODE ? PREVIEW_ORGANIZATION.id : null);
 
-  const [loadingAuth, setLoadingAuth] = useState(true);
-  const [loadingOrgs, setLoadingOrgs] = useState(true);
+  const [loadingAuth, setLoadingAuth] = useState(!PREVIEW_MODE);
+  const [loadingOrgs, setLoadingOrgs] = useState(!PREVIEW_MODE);
   const [orgError, setOrgError] = useState<string | null>(null);
 
   const signOut = useCallback(() => {

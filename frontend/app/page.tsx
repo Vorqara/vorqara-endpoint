@@ -80,16 +80,16 @@ export default function Home() {
         <div className="relative z-10 px-11 pt-9">
           <div className="flex items-center gap-3">
             <Image
-              src="/brand/icon/vorqara-icon-white.svg"
-              alt="Vorqara"
+              src="/brand/endpoint/endpoint-app-icon.svg"
+              alt="Vorqara Endpoint"
               width={40}
               height={40}
               priority
               className="h-10 w-10"
             />
 
-            <span className="text-[27px] font-semibold tracking-[-0.04em] text-white">
-              Vorqara
+            <span className="text-[22px] font-semibold tracking-[-0.04em] text-white">
+              Vorqara <span className="text-[#60A5FA]">Endpoint</span>
             </span>
           </div>
         </div>
@@ -132,20 +132,16 @@ export default function Home() {
       ========================================================= */}
       <section className="flex min-h-screen items-center justify-center bg-[#F8FAFC] px-6 py-10 sm:px-10 lg:px-16">
         <div className="w-full max-w-[420px]">
-          {/* Mobile logo */}
-          <div className="mb-14 flex items-center gap-3 lg:hidden">
+          {/* Official Endpoint stacked logo */}
+          <div className="mb-10 flex justify-center">
             <Image
-              src="/brand/icon/vorqara-icon-blue.svg"
-              alt="Vorqara"
-              width={36}
-              height={36}
+              src="/brand/endpoint/endpoint-logo-stacked.svg"
+              alt="Vorqara Endpoint"
+              width={140}
+              height={120}
               priority
-              className="h-9 w-9"
+              className="h-auto w-[112px] sm:w-[128px]"
             />
-
-            <span className="text-2xl font-semibold tracking-[-0.04em] text-[#0F172A]">
-              Vorqara
-            </span>
           </div>
 
           {/* Heading */}
@@ -228,6 +224,15 @@ export default function Home() {
               {loading ? "Signing in..." : "Sign in"}
             </button>
           </form>
+
+          {process.env.NEXT_PUBLIC_DASHBOARD_PREVIEW === "true" && (
+            <a
+              href="/dashboard"
+              className="mt-4 flex h-11 w-full items-center justify-center rounded-lg border border-[#2563EB]/30 bg-[#2563EB]/5 px-4 text-sm font-semibold text-[#2563EB] transition hover:bg-[#2563EB]/10"
+            >
+              Enter read-only dashboard preview
+            </a>
+          )}
 
           {/* Security footer */}
           <div className="mt-8 border-t border-slate-200 pt-6">

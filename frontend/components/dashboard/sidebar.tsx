@@ -73,11 +73,11 @@ export function Sidebar({ onCloseMobile }: SidebarProps) {
       {/* 1. Brand Logo */}
       <div className="flex h-16 items-center gap-3 border-b border-slate-800 px-5">
         <Image
-          src="/brand/icon/vorqara-icon-white.svg"
-          alt="Vorqara Icon"
-          width={28}
-          height={28}
-          className="h-7 w-7"
+          src="/brand/endpoint/endpoint-app-icon.svg"
+          alt="Vorqara Endpoint icon"
+          width={32}
+          height={32}
+          className="h-8 w-8"
           priority
         />
         <div className="flex flex-col">
