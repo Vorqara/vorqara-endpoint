@@ -225,6 +225,15 @@ export default function Home() {
             </button>
           </form>
 
+          {process.env.NEXT_PUBLIC_DASHBOARD_PREVIEW === "true" && (
+            <a
+              href="/dashboard"
+              className="mt-4 flex h-11 w-full items-center justify-center rounded-lg border border-[#2563EB]/30 bg-[#2563EB]/5 px-4 text-sm font-semibold text-[#2563EB] transition hover:bg-[#2563EB]/10"
+            >
+              Enter read-only dashboard preview
+            </a>
+          )}
+
           {/* Security footer */}
           <div className="mt-8 border-t border-slate-200 pt-6">
             <div className="flex items-center justify-center gap-2 text-center">
