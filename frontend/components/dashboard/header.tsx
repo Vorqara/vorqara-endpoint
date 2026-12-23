@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Image from "next/image";
 import { Menu, Shield } from "lucide-react";
 import { useDashboard } from "@/lib/context/dashboard-context";
 
@@ -25,7 +26,15 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
         </button>
 
         <div className="flex items-center gap-2 text-xs">
-          <span className="font-medium text-slate-400">Vorqara Console</span>
+          <Image
+            src="/brand/endpoint/endpoint-icon-monochrome.svg"
+            alt=""
+            width={20}
+            height={20}
+            className="h-5 w-5 brightness-0 invert"
+            aria-hidden="true"
+          />
+          <span className="font-medium text-slate-400">Endpoint Console</span>
           {activeOrg && (
             <>
               <span className="text-slate-600">/</span>
